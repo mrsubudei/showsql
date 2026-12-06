@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"os"
 	"os/exec"
-	"sort"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -47,26 +46,14 @@ func Handle(
 		return errors.New("there is no database calls in this file")
 	}
 
-	removedCallDataMap := removeExtraCalls(callDataMap)
-
 	signatureDataMap := ExtractSignature(file)
-
-	destDir := "cmd/showsql_tmp"
-	deleteTmpFolder(destDir)
-
-	srcDir := cutFileName(fileName)
-	if err := CopyAndModifyFiles(srcDir, destDir, fileName, removedCallDataMap, signatureDataMap); err != nil {
-		return errors.Wrap(err, "CopyAndModifyFiles")
-	}
-
-	if !flags.KeepGenerated {
-		defer deleteTmpFolder(destDir)
-	}
 
 	signatureData, hasSignatureData := getSignatureData(signatureDataMap, callMethodName)
 	if !hasSignatureData {
 		return fmt.Errorf("there is no %s method", callMethodName)
 	}
+
+	srcDir := cutFileName(fileName)
 
 	generateData := GenerateData{
 		StructName:     signatureData.StructName,
@@ -76,13 +63,34 @@ func Handle(
 		Imports:        allImports,
 	}
 
-	stubPlan, err := BuildStubs(srcDir, signatureData.StructName, callMethodName)
+	stubPlan, err := BuildStubs(srcDir, fileName, signatureData.StructName, callMethodName)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "showsql: interface stubs are disabled: %v\n", err)
-	} else if len(stubPlan.ArgExprs) == len(generateData.Arguments) {
-		generateData.ArgExprs = stubPlan.ArgExprs
+	} else {
+		if len(stubPlan.ArgExprs) == len(generateData.Arguments) {
+			generateData.ArgExprs = stubPlan.ArgExprs
+		}
+
 		generateData.HasReceiver = stubPlan.HasReceiver
 
+		for line, callData := range callDataMap {
+			callData.CheckStub = stubPlan.ValueCalls[fmt.Sprintf("%d:%s", line, callData.RecvExpr)]
+			callDataMap[line] = callData
+		}
+	}
+
+	destDir := "cmd/showsql_tmp"
+	deleteTmpFolder(destDir)
+
+	if err := CopyAndModifyFiles(srcDir, destDir, fileName, callDataMap, signatureDataMap); err != nil {
+		return errors.Wrap(err, "CopyAndModifyFiles")
+	}
+
+	if !flags.KeepGenerated {
+		defer deleteTmpFolder(destDir)
+	}
+
+	if stubPlan != nil {
 		if err := os.WriteFile(destDir+"/showsql_stubs.go", stubPlan.File, 0644); err != nil {
 			return errors.Wrap(err, "os.WriteFile")
 		}
@@ -161,26 +169,4 @@ func CheckGoModExists() bool {
 	_, err := os.Stat("go.mod")
 
 	return err == nil || !os.IsNotExist(err)
-}
-
-func removeExtraCalls(callDataMap map[int]CallData) map[int]CallData {
-	var result = make(map[int]CallData, len(callDataMap))
-
-	m := make(map[string][]CallData, len(callDataMap))
-
-	for _, val := range callDataMap {
-		key := removeSuffixNumber(val.ParentMethodName)
-		m[key] = append(m[key], val)
-	}
-
-	for _, val := range m {
-		sort.Slice(val, func(i, j int) bool {
-			return val[i].Pos < val[j].Pos
-		})
-
-		first := val[0]
-		result[first.Pos] = first
-	}
-
-	return result
 }

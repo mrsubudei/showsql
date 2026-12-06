@@ -209,7 +209,12 @@ type CallData struct {
 	SqlizerVarName   string
 	SqlVarName       string
 	SqlArgsVarName   string
-	Pos              int
+	// RecvExpr is the expression the db method is called on, e.g. r.db
+	RecvExpr string
+	// CheckStub means RecvExpr is a value, so at runtime the early return is
+	// skipped when it is a generated stub
+	CheckStub bool
+	Pos       int
 }
 
 func GetCallData(
@@ -306,6 +311,7 @@ func GetCallData(
 					currentFunc = removeSuffixNumber(currentFunc) + "_" + strconv.Itoa(nestingLevel)
 
 					result[position.Line] = CallData{
+						RecvExpr:         exprSource(fun.X, fset),
 						ParentMethodName: currentFunc,
 						IsSqlizer:        isSqlizer,
 						SqlizerVarName:   sqlizerVarName,
@@ -335,6 +341,15 @@ func getArgumentName(callExpr *ast.CallExpr, idx int, fset *token.FileSet) (stri
 	}
 
 	return buf.String(), true
+}
+
+func exprSource(expr ast.Expr, fset *token.FileSet) string {
+	var buf bytes.Buffer
+	if err := printer.Fprint(&buf, fset, expr); err != nil {
+		return ""
+	}
+
+	return buf.String()
 }
 
 func getBaseIdentifier(expr ast.Expr) string {

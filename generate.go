@@ -117,6 +117,13 @@ func ShowsqlPrint(sql string, args interface{}, err error) {
 	fmt.Println()
 }
 
+func ShowsqlPrintSqlizer(s interface {
+	ToSql() (string, []interface{}, error)
+}) {
+	sql, args, err := s.ToSql()
+	ShowsqlPrint(sql, args, err)
+}
+
 func showsqlRemoveExtraSpaces(str string) string {
 	str = strings.ReplaceAll(str, "\t", " ")
 	str = strings.ReplaceAll(str, "\n", " ")

@@ -100,18 +100,8 @@ func copyFile(
 			return fmt.Errorf("could not find signature data, parent method: %s", callData.ParentMethodName)
 		}
 
-		if callData.IsSqlizer {
-			if err := addSqlizerPrintLines(writer, callData.SqlizerVarName); err != nil {
-				return errors.Wrap(err, "addSqlizerPrintLines")
-			}
-		} else {
-			if err := addSqlPrintLines(writer, callData.SqlVarName, callData.SqlArgsVarName); err != nil {
-				return errors.Wrap(err, "addSqlPrintLines")
-			}
-		}
-
-		if err := addEarlyReturnLines(writer, signatureData.Returns); err != nil {
-			return errors.Wrap(err, "addEarlyReturnLines")
+		if err := addPrintLines(writer, callData, signatureData.Returns); err != nil {
+			return errors.Wrap(err, "addPrintLines")
 		}
 
 		_, err := writer.WriteString(line + "\n")
@@ -129,35 +119,34 @@ func copyFile(
 	return errors.Wrap(err, "scanner.Err")
 }
 
-func addSqlizerPrintLines(writer *bufio.Writer, sqlizerVarName string) error {
-	_, err := writer.WriteString(fmt.Sprintf(`showsqlSql, showsqlArgs, showsqlErr := %s.ToSql()`+"\n", sqlizerVarName))
-	if err != nil {
-		return errors.Wrap(err, "writer.WriteString")
+// addPrintLines prints the query before a db call. Then, if the db call is
+// made on a generated stub, the call is executed (the stub does nothing) and
+// the method goes on to the next queries; otherwise the method returns early,
+// since there is no database connection.
+func addPrintLines(writer *bufio.Writer, callData CallData, returns []string) error {
+	var sb strings.Builder
+
+	if callData.IsSqlizer {
+		fmt.Fprintf(&sb, "ShowsqlPrintSqlizer(%s)\n", callData.SqlizerVarName)
+	} else {
+		fmt.Fprintf(&sb, "ShowsqlPrint(%s, %s, nil)\n", callData.SqlVarName, callData.SqlArgsVarName)
 	}
 
-	_, err = writer.WriteString(`ShowsqlPrint(showsqlSql, showsqlArgs, showsqlErr)` + "\n")
+	if callData.CheckStub {
+		fmt.Fprintf(&sb, "if !showsqlIsStub(func() any { return %s }) {\n", callData.RecvExpr)
+	} else {
+		sb.WriteString("{\n")
+	}
 
-	return errors.Wrap(err, "writer.WriteString")
-}
-
-func addSqlPrintLines(writer *bufio.Writer, sqlVarName, sqlArgsVarName string) error {
-	_, err := writer.WriteString(fmt.Sprintf(`ShowsqlPrint(%s, %s, nil)`+"\n", sqlVarName, sqlArgsVarName))
-
-	return errors.Wrap(err, "writer.WriteString")
-}
-
-func addEarlyReturnLines(writer *bufio.Writer, returns []string) error {
 	args := make([]string, 0, len(returns))
 	for i, val := range returns {
-		_, err := writer.WriteString(fmt.Sprintf(`var showsqlArg%d %s`+"\n", i, val))
-		if err != nil {
-			return errors.Wrap(err, "writer.WriteString")
-		}
-
+		fmt.Fprintf(&sb, "var showsqlArg%d %s\n", i, val)
 		args = append(args, fmt.Sprintf("showsqlArg%d", i))
 	}
 
-	_, err := writer.WriteString(fmt.Sprintf(`return %s`+"\n", strings.Join(args, ", ")))
+	fmt.Fprintf(&sb, "return %s\n}\n", strings.Join(args, ", "))
+
+	_, err := writer.WriteString(sb.String())
 
 	return errors.Wrap(err, "writer.WriteString")
 }

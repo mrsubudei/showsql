@@ -3,9 +3,11 @@ package showsql
 import (
 	"bytes"
 	"fmt"
+	"go/ast"
 	"go/format"
 	"go/types"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -22,6 +24,9 @@ type StubPlan struct {
 	// HasReceiver reports that the stubs file defines showsqlReceiver(),
 	// which returns the receiver with populated fields.
 	HasReceiver bool
+	// ValueCalls holds "line:receiver" of method calls in fileName made on
+	// values (not on packages), e.g. "42:r.db".
+	ValueCalls map[string]bool
 	// File is the content of the generated stubs file (package main).
 	File []byte
 }
@@ -31,14 +36,15 @@ type StubPlan struct {
 // every interface used by its arguments. Stub methods call function
 // arguments (callbacks) and return non-nil values: populated values, nested
 // stubs for interfaces and nil for error.
-func BuildStubs(srcDir, structName, methodName string) (*StubPlan, error) {
+func BuildStubs(srcDir, fileName, structName, methodName string) (*StubPlan, error) {
 	if srcDir == "" {
 		srcDir = "."
 	}
 
 	cfg := &packages.Config{
-		Mode: packages.NeedName | packages.NeedTypes | packages.NeedImports | packages.NeedModule | packages.NeedFiles,
-		Dir:  srcDir,
+		Mode: packages.NeedName | packages.NeedTypes | packages.NeedImports | packages.NeedModule | packages.NeedFiles |
+			packages.NeedSyntax | packages.NeedTypesInfo,
+		Dir: srcDir,
 	}
 
 	pkgs, err := packages.Load(cfg, ".")
@@ -82,7 +88,10 @@ func BuildStubs(srcDir, structName, methodName string) (*StubPlan, error) {
 	}
 
 	sig := fn.Type().(*types.Signature)
-	plan := &StubPlan{ArgExprs: make([]string, sig.Params().Len())}
+	plan := &StubPlan{
+		ArgExprs:   make([]string, sig.Params().Len()),
+		ValueCalls: valueCalls(pkg, fileName),
+	}
 
 	for i := 0; i < sig.Params().Len(); i++ {
 		t := sig.Params().At(i).Type()
@@ -179,6 +188,7 @@ func (g *stubGen) render() ([]byte, error) {
 		fmt.Fprintf(&body, "// %s implements %s\n", s.name, types.TypeString(s.typ, nil))
 		fmt.Fprintf(&body, "type %s struct{}\n\n", s.name)
 		fmt.Fprintf(&body, "var _ %s = (*%s)(nil)\n\n", g.typeStr(s.typ), s.name)
+		fmt.Fprintf(&body, "func (*%s) showsqlStub() {}\n\n", s.name)
 
 		for j := 0; j < s.iface.NumMethods(); j++ {
 			g.renderMethod(&body, s.name, s.iface.Method(j))
@@ -228,6 +238,20 @@ func showsqlFill[T any]() (result T) {
 	v, _ := ShowsqlPopulate(zero).(T)
 
 	return v
+}
+
+// showsqlIsStub reports whether the value returned by recv is a generated
+// stub; a panic while evaluating recv means it is not.
+func showsqlIsStub(recv func() any) (ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+
+	_, ok = recv().(interface{ showsqlStub() })
+
+	return ok
 }
 
 `
@@ -674,4 +698,42 @@ func detectPlaceholder(files []string) string {
 	}
 
 	return ""
+}
+
+// valueCalls returns "line:receiver" keys of method calls in fileName whose
+// receiver expression is a value.
+func valueCalls(pkg *packages.Package, fileName string) map[string]bool {
+	result := map[string]bool{}
+
+	absFile, err := filepath.Abs(fileName)
+	if err != nil || pkg.TypesInfo == nil {
+		return result
+	}
+
+	for _, f := range pkg.Syntax {
+		if pkg.Fset.Position(f.Pos()).Filename != absFile {
+			continue
+		}
+
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+
+			if tv, ok := pkg.TypesInfo.Types[sel.X]; ok && tv.IsValue() {
+				key := fmt.Sprintf("%d:%s", pkg.Fset.Position(call.Pos()).Line, exprSource(sel.X, pkg.Fset))
+				result[key] = true
+			}
+
+			return true
+		})
+	}
+
+	return result
 }

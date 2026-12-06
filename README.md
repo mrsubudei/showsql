@@ -65,7 +65,7 @@ The `get` group is for methods with the arguments `(ctx context.Context, dest in
 The `execx` group is for methods with the arguments `(ctx context.Context, sq Sqlizer)`
 The `getx` group is for methods with the arguments `(ctx context.Context, dest interface{}, sqlizer Sqlizer)`
 _______________________________________________________________________________________________
-If a method contains two or more database calls, only the first query will be printed: an early `return` is inserted before the first call, so the following calls are not executed.
+If a method contains two or more database calls, all queries are printed in the order they are executed, provided the database is a field or argument of an interface type: it gets a stub, so each call is executed and does nothing. If the database is a concrete type (for example, `*sqlx.DB` or `*pgxpool.Pool`), an early `return` is made after the first query is printed, so only the first query is shown.
 _______________________________________________________________________________________________
 
 Before the method containing the query is called, all input arguments are filled with values. Composite types, including structs, are also filled recursively down to primitive types. Strings are filled with `str1`, `str2`, `str3`, and so on; numbers with prime numbers starting from 7, 11, 13, and so on; booleans are always `true`; time.Time values start at `2025-01-01` and increase by 1 day each. To leave default (zero) values instead, use these flags: `-i` sets all numbers to 0, `-s` sets all strings to empty, `-b` sets all booleans to `false`, `-t` sets all time.Time values to `0001-01-01`.
