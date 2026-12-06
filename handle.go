@@ -86,7 +86,7 @@ func Handle(
 
 	stubPlan, err := BuildStubs(srcDir, fileName, signatureData.StructName, signatureData.MethodName)
 	if err != nil {
-		fmt.Fprintf(flags.Stderr, "showsql: interface stubs are disabled: %v\n", err)
+		_, _ = fmt.Fprintf(flags.Stderr, "showsql: interface stubs are disabled: %v\n", err)
 	} else {
 		if len(stubPlan.ArgExprs) == len(generateData.Arguments) {
 			generateData.ArgExprs = stubPlan.ArgExprs

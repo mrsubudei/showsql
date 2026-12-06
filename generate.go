@@ -1,7 +1,7 @@
 package showsql
 
 import (
-	"bufio"
+	"bytes"
 	"os"
 	"text/template"
 
@@ -60,33 +60,23 @@ func GenerateMainFile(data GenerateData, destDir string) error {
 		return errors.Wrap(err, "template.New.Parse")
 	}
 
-	outFile, err := os.Create(destDir)
-	if err != nil {
-		return errors.Wrap(err, "os.Create")
+	return executeTemplate(tmpl, data, destDir)
+}
+
+// executeTemplate writes the result of tmpl to the file path.
+func executeTemplate(tmpl *template.Template, data any, path string) error {
+	var buf bytes.Buffer
+	if err := tmpl.Execute(&buf, data); err != nil {
+		return errors.Wrap(err, "tmpl.Execute")
 	}
-	defer outFile.Close()
 
-	err = tmpl.Execute(outFile, data)
-
-	return errors.Wrap(err, "tmpl.Execute")
+	return errors.Wrap(os.WriteFile(path, buf.Bytes(), 0o644), "os.WriteFile")
 }
 
 func GeneratePrintingFile(destDir string) error {
-	f, err := os.OpenFile(destDir, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0644)
-	if err != nil {
-		return errors.Wrap(err, "os.OpenFile")
-	}
-	defer f.Close()
+	err := os.WriteFile(destDir, []byte(templatePrintingFile), 0o644)
 
-	writer := bufio.NewWriter(f)
-
-	_, err = writer.WriteString(templatePrintingFile)
-	if err != nil {
-		return errors.Wrap(err, "writer.WriteString")
-	}
-	err = writer.Flush()
-
-	return errors.Wrap(err, "writer.Flush")
+	return errors.Wrap(err, "os.WriteFile")
 }
 
 // templatePrintingFile prints queries as marker lines with JSON; showsql
@@ -129,15 +119,7 @@ func GeneratePopulatingFile(flags Flags, destDir string) error {
 		return errors.Wrap(err, "template.New.Parse")
 	}
 
-	outFile, err := os.Create(destDir)
-	if err != nil {
-		return errors.Wrap(err, "os.Create")
-	}
-	defer outFile.Close()
-
-	err = tmpl.Execute(outFile, flags)
-
-	return errors.Wrap(err, "tmpl.Execute")
+	return executeTemplate(tmpl, flags, destDir)
 }
 
 const templatePopulatingFile = `

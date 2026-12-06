@@ -35,7 +35,7 @@ func pickMethod() (string, string, error) {
 	if err := keyboard.Open(); err != nil {
 		return "", "", errors.Wrap(err, "keyboard.Open")
 	}
-	defer keyboard.Close()
+	defer func() { _ = keyboard.Close() }()
 
 	currentPath := "."
 

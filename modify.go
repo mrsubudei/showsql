@@ -49,7 +49,7 @@ func copyFile(
 	src, dest, fileName string,
 	callDataMap map[int]CallData,
 	signatureMap map[token.Pos]SignatureData,
-) error {
+) (err error) {
 	if !strings.HasSuffix(src, ".go") {
 		return nil
 	}
@@ -58,13 +58,19 @@ func copyFile(
 	if err != nil {
 		return errors.Wrap(err, "os.Open")
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }() // read-only: nothing to lose
 
-	f, err := os.OpenFile(dest, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0644)
+	f, err := os.OpenFile(dest, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o644)
 	if err != nil {
 		return errors.Wrap(err, "os.OpenFile")
 	}
-	defer f.Close()
+
+	// a write error may be reported only by Close
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil && err == nil {
+			err = errors.Wrap(closeErr, "f.Close")
+		}
+	}()
 
 	writer := bufio.NewWriter(f)
 	scanner := bufio.NewScanner(file)
