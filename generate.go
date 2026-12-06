@@ -89,36 +89,30 @@ func GeneratePrintingFile(destDir string) error {
 	return errors.Wrap(err, "writer.Flush")
 }
 
+// templatePrintingFile prints queries as marker lines with JSON; showsql
+// reads them from the output of the program and formats them (formatting
+// libraries cannot be imported here, since this code is compiled in the
+// user's module).
 const templatePrintingFile = `
 package main
 
 import (
+	"encoding/json"
 	"fmt"
-	"strings"
-	"regexp"
 )
 
 func ShowsqlPrint(sql string, args interface{}, err error) {
-    fmt.Println()
-	if err != nil {
-		fmt.Println("err: ", err)
-		fmt.Println()
-
-		return
-    }
-
-	removed := showsqlRemoveExtraSpaces(sql)
-	prettied := showsqlMakePretty(removed)
-
-	fmt.Println("sql: ", prettied)
-	fmt.Println()
-
 	if args == nil {
 		args = []interface{}{} // print "[]" for a query without arguments
 	}
 
-	fmt.Println("args: ", args)
-	fmt.Println()
+	record := map[string]string{"sql": sql, "args": fmt.Sprint(args)}
+	if err != nil {
+		record["err"] = err.Error()
+	}
+
+	data, _ := json.Marshal(record)
+	fmt.Println("` + queryMarker + `" + string(data))
 }
 
 func ShowsqlPrintSqlizer(s interface {
@@ -126,97 +120,6 @@ func ShowsqlPrintSqlizer(s interface {
 }) {
 	sql, args, err := s.ToSql()
 	ShowsqlPrint(sql, args, err)
-}
-
-func showsqlRemoveExtraSpaces(str string) string {
-	str = strings.ReplaceAll(str, "\t", " ")
-	str = strings.ReplaceAll(str, "\n", " ")
-
-	spaceRegex := regexp.MustCompile("\\s+")
-	str = spaceRegex.ReplaceAllString(str, " ")
-
-	return strings.TrimSpace(str)
-}
-
-func showsqlMakePretty(str string) string {
-	keyWordsMap := map[string]struct{}{
-		"SELECT":    {},
-		"INSERT":    {},
-		"DELETE":    {},
-		"FROM":      {},
-		"WHERE":     {},
-		"GROUP":     {},
-		"HAVING":    {},
-		"ORDER":     {},
-		"LIMIT":     {},
-		"OFFSET":    {},
-		"RETURNING": {},
-		"BEGIN":     {},
-		"COMMIT":    {},
-		"ROLLBACK":  {},
-		"FOR":       {},
-		"OVER":      {},
-		"WITH":      {},
-		"SET":       {},
-		"USING":     {},
-		"JOIN":      {},
-		"LEFT":      {},
-		"RIGHT":     {},
-		"INNER":     {},
-		"FULL":      {},
-		"CROSS":     {},
-		"NATURAL":   {},
-		"CASE":      {},
-		"WHEN":      {},
-		"THEN":      {},
-		"ELSE":      {},
-		"END":       {},
-		"UNION":     {},
-		"INTERSECT": {},
-		"EXCEPT":    {},
-		"DO":        {},
-		"SHOW":      {},
-		"CREATE":    {},
-		"ALTER":     {},
-		"DROP":      {},
-		"TRUNCATE":  {},
-		"ON":        {},
-		"VALUES":    {},
-	}
-
-	var sb strings.Builder
-	sl := strings.Split(str, " ")
-
-	nestingLevel := 0
-	for _, val := range sl {
-		if _, ok := keyWordsMap[strings.ToUpper(val)]; ok {
-			sb.WriteString("\n")
-			sb.WriteString(addTabs(nestingLevel))
-		}
-		if val == ")" || val == ")," {
-			sb.WriteString("\n")
-			nestingLevel--
-		}
-
-		sb.WriteString(val + " ")
-
-		if val == "(" {
-			nestingLevel++
-		}
-
-	}
-
-	return sb.String()
-}
-
-func addTabs(nestingLevel int) string {
-	result := ""
-
-	for range nestingLevel {
-		result += "\t"
-	}
-
-	return result
 }
 `
 

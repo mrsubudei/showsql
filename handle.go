@@ -169,10 +169,16 @@ func executeMain(destDir string, stdout, stderr io.Writer) error {
 	cmd := exec.Command("go", "run", "./"+destDir)
 	// stream the output, so compile errors, panics and the queries printed
 	// before a panic are visible
-	cmd.Stdout = stdout
+	out := newQueryWriter(stdout)
+	cmd.Stdout = out
 	cmd.Stderr = stderr
 
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	if flushErr := out.Flush(); flushErr != nil && err == nil {
+		err = flushErr
+	}
+
+	if err != nil {
 		return errors.Wrapf(err, "generated program failed, run with -k to inspect %s", destDir)
 	}
 
