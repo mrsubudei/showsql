@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -27,6 +28,9 @@ func Handle(
 	flags Flags,
 ) error {
 	ParseMutationQueries(flags.QueriesFile)
+
+	// filepath.Walk yields cleaned paths, so "./repo/x.go" must become "repo/x.go"
+	fileName = filepath.Clean(fileName)
 
 	if !strings.HasSuffix(fileName, ".go") {
 		return errors.New("this is not .go file")
@@ -53,7 +57,7 @@ func Handle(
 		return fmt.Errorf("there is no %s method", callMethodName)
 	}
 
-	srcDir := cutFileName(fileName)
+	srcDir := filepath.Dir(fileName)
 
 	generateData := GenerateData{
 		StructName:     signatureData.StructName,
@@ -150,15 +154,9 @@ func deleteTmpFolder(destDir string) error {
 	return nil
 }
 
-func cutFileName(fileName string) string {
-	sl := strings.Split(fileName, "/")
-
-	return string(strings.Join(sl[:len(sl)-1], "/"))
-}
-
 func getSignatureData(signatureDataMap map[string]SignatureData, callMethodName string) (SignatureData, bool) {
 	for k, data := range signatureDataMap {
-		if data.MethodName == callMethodName && strings.Contains(k, "1") {
+		if data.StructName != "" && data.MethodName == callMethodName && strings.Contains(k, "1") {
 			return data, true
 		}
 	}

@@ -35,11 +35,8 @@ func ExtractSignature(
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch expr := n.(type) {
 		case *ast.FuncDecl:
-			if expr.Recv == nil {
-				return true
-			}
-
 			nestingLevel = 1
+			structName = "" // plain function
 			if expr.Recv != nil && len(expr.Recv.List) > 0 {
 				if starExpr, ok := expr.Recv.List[0].Type.(*ast.StarExpr); ok {
 					structName = exprToString(starExpr.X)
@@ -265,7 +262,7 @@ func GetCallData(
 				}
 				currentFunc = receiverName + "_" + expr.Name.Name + "_" + strconv.Itoa(nestingLevel)
 			} else {
-				currentFunc = expr.Name.Name + "_" + strconv.Itoa(nestingLevel)
+				currentFunc = "_" + expr.Name.Name + "_" + strconv.Itoa(nestingLevel)
 			}
 		case *ast.FuncLit:
 			nestingLevel++

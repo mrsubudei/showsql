@@ -89,8 +89,7 @@ func Navigate(flags Flags) error {
 				}
 
 				if !isChosen {
-					sl := strings.Split(currentPath, "/")
-					currentPath = strings.Join(sl[:len(sl)-1], "/")
+					currentPath = filepath.Dir(currentPath)
 
 					break
 				}
@@ -189,7 +188,8 @@ func getAllMethods(fileName string) ([]string, error) {
 	for key := range signatureDataMap {
 		sl := strings.Split(key, "_")
 
-		if len(sl) > 1 && len(sl[1]) > 0 && unicode.IsUpper(rune(sl[1][0])) {
+		// plain functions have no struct name: "_funcName_1"
+		if len(sl) > 1 && sl[0] != "" && len(sl[1]) > 0 && unicode.IsUpper(rune(sl[1][0])) {
 			if _, ok := methodsMap[sl[1]]; ok {
 				continue
 			}

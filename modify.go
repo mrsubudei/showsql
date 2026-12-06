@@ -97,7 +97,14 @@ func copyFile(
 
 		signatureData, hasSignatureData := signatureMap[callData.ParentMethodName]
 		if !hasSignatureData {
-			return fmt.Errorf("could not find signature data, parent method: %s", callData.ParentMethodName)
+			// unsupported function (e.g. generic receiver): leave the call as is,
+			// it only matters if the target method reaches it
+			_, err := writer.WriteString(line + "\n")
+			if err != nil {
+				return errors.Wrap(err, "writer.WriteString")
+			}
+
+			continue
 		}
 
 		if err := addPrintLines(writer, callData, signatureData.Returns); err != nil {
