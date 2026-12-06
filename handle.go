@@ -126,15 +126,16 @@ func Handle(
 
 func executeMain(destDir string) error {
 	cmd := exec.Command("go", "run", "./"+destDir)
+	// stream the output, so compile errors, panics and the queries printed
+	// before a panic are visible
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
 
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return errors.Wrap(err, "cmd.CombinedOutput")
+	if err := cmd.Run(); err != nil {
+		return errors.Wrapf(err, "generated program failed, run with -k to inspect %s", destDir)
 	}
 
-	fmt.Print(string(output))
-
-	return errors.Wrap(err, "cmd.CombinedOutput")
+	return nil
 }
 
 func deleteTmpFolder(destDir string) error {
