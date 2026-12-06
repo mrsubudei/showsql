@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
+	"sort"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -27,7 +29,9 @@ func Handle(
 	fileName, callMethodName string,
 	flags Flags,
 ) error {
-	ParseMutationQueries(flags.QueriesFile)
+	if err := ParseMutationQueries(flags.QueriesFile); err != nil {
+		return errors.Wrap(err, "ParseMutationQueries")
+	}
 
 	// filepath.Walk yields cleaned paths, so "./repo/x.go" must become "repo/x.go"
 	fileName = filepath.Clean(fileName)
@@ -52,22 +56,22 @@ func Handle(
 
 	signatureDataMap := ExtractSignature(file)
 
-	signatureData, hasSignatureData := getSignatureData(signatureDataMap, callMethodName)
-	if !hasSignatureData {
-		return fmt.Errorf("there is no %s method", callMethodName)
+	signatureData, err := getSignatureData(signatureDataMap, callMethodName)
+	if err != nil {
+		return err
 	}
 
 	srcDir := filepath.Dir(fileName)
 
 	generateData := GenerateData{
 		StructName:     signatureData.StructName,
-		CallMethodName: callMethodName,
+		CallMethodName: signatureData.MethodName,
 		Arguments:      signatureData.Arguments,
 		ArgExprs:       make([]string, len(signatureData.Arguments)),
 		Imports:        allImports,
 	}
 
-	stubPlan, err := BuildStubs(srcDir, fileName, signatureData.StructName, callMethodName)
+	stubPlan, err := BuildStubs(srcDir, fileName, signatureData.StructName, signatureData.MethodName)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "showsql: interface stubs are disabled: %v\n", err)
 	} else {
@@ -101,14 +105,17 @@ func Handle(
 	}
 
 	destDir := "cmd/showsql_tmp"
-	deleteTmpFolder(destDir)
+	_, statErr := os.Stat(filepath.Dir(destDir))
+	cmdDirExisted := statErr == nil
+
+	deleteTmpFolder(destDir, false)
 
 	if err := CopyAndModifyFiles(srcDir, destDir, fileName, callDataMap, signatureDataMap); err != nil {
 		return errors.Wrap(err, "CopyAndModifyFiles")
 	}
 
 	if !flags.KeepGenerated {
-		defer deleteTmpFolder(destDir)
+		defer deleteTmpFolder(destDir, !cmdDirExisted)
 	}
 
 	if stubPlan != nil {
@@ -159,26 +166,68 @@ func executeMain(destDir string) error {
 	return nil
 }
 
-func deleteTmpFolder(destDir string) error {
-	cmd := exec.Command("rm", "-rf", "./"+destDir)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		fmt.Print(string(output))
-
-		return errors.Wrap(err, "cmd.CombinedOutput")
+// deleteTmpFolder removes the generated directory and, if showsql created
+// it, the parent cmd directory (only when it is empty).
+func deleteTmpFolder(destDir string, removeParent bool) {
+	if err := os.RemoveAll(destDir); err != nil {
+		fmt.Fprintf(os.Stderr, "showsql: remove %s: %v\n", destDir, err)
 	}
 
-	return nil
+	if removeParent {
+		_ = os.Remove(filepath.Dir(destDir)) // fails if not empty
+	}
 }
 
-func getSignatureData(signatureDataMap map[string]SignatureData, callMethodName string) (SignatureData, bool) {
-	for k, data := range signatureDataMap {
-		if data.StructName != "" && data.MethodName == callMethodName && strings.Contains(k, "1") {
-			return data, true
-		}
+// getSignatureData finds the method to call; callMethodName is "Method" or
+// "Struct.Method" (needed when several types in the file have the method).
+func getSignatureData(signatureDataMap map[token.Pos]SignatureData, callMethodName string) (SignatureData, error) {
+	structName, methodName := "", callMethodName
+	if i := strings.LastIndex(callMethodName, "."); i >= 0 {
+		structName, methodName = callMethodName[:i], callMethodName[i+1:]
 	}
 
-	return SignatureData{}, false
+	var found []SignatureData
+	for _, data := range signatureDataMap {
+		if !data.IsDecl || data.StructName == "" || data.MethodName != methodName {
+			continue
+		}
+
+		if structName != "" && data.StructName != structName {
+			continue
+		}
+
+		found = append(found, data)
+	}
+
+	switch len(found) {
+	case 0:
+		return SignatureData{}, fmt.Errorf("there is no %s method", callMethodName)
+	case 1:
+		if found[0].IsGeneric {
+			return SignatureData{}, fmt.Errorf("%s.%s: methods of generic types are not supported", found[0].StructName, methodName)
+		}
+
+		return found[0], nil
+	}
+
+	names := make([]string, 0, len(found))
+	for _, data := range found {
+		names = append(names, data.StructName)
+	}
+	sort.Strings(names)
+
+	return SignatureData{}, fmt.Errorf("method %s is declared on several types: %s; use -m=%s.%s",
+		methodName, strings.Join(names, ", "), names[0], methodName)
+}
+
+// Version returns the module version set by "go install ...@version".
+func Version() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok || info.Main.Version == "" {
+		return "(devel)"
+	}
+
+	return info.Main.Version
 }
 
 func CheckGoModExists() bool {

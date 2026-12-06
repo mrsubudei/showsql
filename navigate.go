@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"go/parser"
 	"go/token"
-	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -16,135 +14,103 @@ import (
 	"github.com/pkg/errors"
 )
 
+// Navigate lets the user choose a file and a method with arrow keys and then
+// prints the queries of the method.
 func Navigate(flags Flags) error {
-	currentPath := "./"
+	fileName, method, err := pickMethod()
+	if err != nil || method == "" {
+		return err
+	}
+
+	clearScreen()
+	fmt.Printf("-p=%s -m=%s\n\n", fileName, method)
+
+	return Handle(fileName, method, flags)
+}
+
+// pickMethod returns the chosen file and method; an empty method means the
+// user exited. The keyboard is closed before returning, so the output of the
+// generated program is not printed in raw terminal mode.
+func pickMethod() (string, string, error) {
+	if err := keyboard.Open(); err != nil {
+		return "", "", errors.Wrap(err, "keyboard.Open")
+	}
+	defer keyboard.Close()
+
+	currentPath := "."
 
 	for {
-		dirs, err := listDirectoriesAndFiles(currentPath)
+		entries, err := listDirectoriesAndFiles(currentPath)
 		if err != nil {
-			return errors.Wrap(err, "listDirectoriesAndFiles")
+			return "", "", errors.Wrap(err, "listDirectoriesAndFiles")
 		}
 
-		selected := 0
-
-		for {
-			clearScreen()
-
-			for i, dir := range dirs {
-				if i == selected {
-					fmt.Printf("-> %s\n", dir)
-				} else {
-					fmt.Printf("   %s\n", dir)
-				}
-			}
-
-			err = keyboard.Open()
-			if err != nil {
-				return errors.Wrap(err, "keyboard.Open")
-			}
-
-			defer func() {
-				closeErr := keyboard.Close()
-				if closeErr != nil {
-					log.Fatal(err)
-				}
-			}()
-
-			_, key, err := keyboard.GetKey()
-			if err != nil {
-				return errors.Wrap(err, "keyboard.GetKey")
-			}
-
-			switch key {
-			case keyboard.KeyArrowUp:
-				selected--
-				if selected == -1 {
-					selected = len(dirs) - 1
-				}
-			case keyboard.KeyArrowDown:
-				selected++
-				if selected >= len(dirs) {
-					selected = 0
-				}
-			case keyboard.KeyEnter:
-				currentPath = filepath.Join(currentPath, dirs[selected])
-
-			case keyboard.KeyEsc:
-				return nil
-			}
-
-			if key == keyboard.KeyEnter {
-				if !strings.HasSuffix(currentPath, ".go") {
-					break
-				}
-
-				methods, err := getAllMethods(currentPath)
-				if err != nil {
-					return errors.Wrap(err, "getAllMethods")
-				}
-
-				isChosen, err := chooseMethod(methods, currentPath, flags)
-				if err != nil {
-					return errors.Wrap(err, "chooseMethod")
-				}
-
-				if !isChosen {
-					currentPath = filepath.Dir(currentPath)
-
-					break
-				}
-
-				return nil
-			}
+		idx, ok, err := chooseItem(entries)
+		if err != nil || !ok {
+			return "", "", err
 		}
+
+		path := filepath.Join(currentPath, entries[idx])
+		if !strings.HasSuffix(path, ".go") {
+			currentPath = path
+
+			continue
+		}
+
+		methods, err := getAllMethods(path)
+		if err != nil {
+			return "", "", errors.Wrap(err, "getAllMethods")
+		}
+
+		idx, ok, err = chooseItem(methods)
+		if err != nil || !ok {
+			return "", "", err
+		}
+
+		if idx == 0 { // ".."
+			continue
+		}
+
+		return path, methods[idx], nil
 	}
 }
 
-func chooseMethod(methods []string, fileName string, flags Flags) (bool, error) {
+// chooseItem shows items and returns the index of the chosen one; false means
+// the user pressed Esc.
+func chooseItem(items []string) (int, bool, error) {
 	selected := 0
 
 	for {
 		clearScreen()
 
-		for i, dir := range methods {
+		for i, item := range items {
 			if i == selected {
-				fmt.Printf("-> %s\n", dir)
+				fmt.Printf("-> %s\n", item)
 			} else {
-				fmt.Printf("   %s\n", dir)
+				fmt.Printf("   %s\n", item)
 			}
 		}
 
 		_, key, err := keyboard.GetKey()
 		if err != nil {
-			return false, errors.Wrap(err, "keyboard.GetKey")
+			return 0, false, errors.Wrap(err, "keyboard.GetKey")
 		}
 
 		switch key {
 		case keyboard.KeyArrowUp:
 			selected--
-			if selected == -1 {
-				selected = len(methods) - 1
+			if selected < 0 {
+				selected = len(items) - 1
 			}
 		case keyboard.KeyArrowDown:
 			selected++
-			if selected >= len(methods) {
+			if selected >= len(items) {
 				selected = 0
 			}
 		case keyboard.KeyEnter:
-			if selected == 0 {
-				return false, nil
-			}
-
-			clearScreen()
-
-			method := methods[selected]
-			fmt.Printf("-p=%s -m=%s\n\n", fileName, method)
-
-			err = Handle(fileName, method, flags)
-
-			return true, errors.Wrap(err, "Handle")
-		case keyboard.KeyEsc:
-			return true, nil
+			return selected, true, nil
+		case keyboard.KeyEsc, keyboard.KeyCtrlC:
+			return 0, false, nil
 		}
 	}
 }
@@ -168,11 +134,11 @@ func listDirectoriesAndFiles(path string) ([]string, error) {
 }
 
 func clearScreen() {
-	cmd := exec.Command("clear")
-	cmd.Stdout = os.Stdout
-	cmd.Run()
+	fmt.Print("\033[H\033[2J")
 }
 
+// getAllMethods returns ".." followed by the exported methods of the file.
+// A method declared on several types is shown as "Struct.Method".
 func getAllMethods(fileName string) ([]string, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, fileName, nil, parser.AllErrors)
@@ -180,26 +146,30 @@ func getAllMethods(fileName string) ([]string, error) {
 		return nil, errors.Wrap(err, "parser.ParseFile")
 	}
 
-	signatureDataMap := ExtractSignature(file)
+	structsByMethod := map[string][]string{}
+	for _, data := range ExtractSignature(file) {
+		if !data.IsDecl || data.StructName == "" || data.IsGeneric ||
+			!unicode.IsUpper([]rune(data.MethodName)[0]) {
+			continue
+		}
 
-	result := []string{".."}
-	methodsMap := make(map[string]struct{}, len(signatureDataMap))
+		structsByMethod[data.MethodName] = append(structsByMethod[data.MethodName], data.StructName)
+	}
 
-	for key := range signatureDataMap {
-		sl := strings.Split(key, "_")
+	var methods []string
+	for method, structs := range structsByMethod {
+		if len(structs) == 1 {
+			methods = append(methods, method)
 
-		// plain functions have no struct name: "_funcName_1"
-		if len(sl) > 1 && sl[0] != "" && len(sl[1]) > 0 && unicode.IsUpper(rune(sl[1][0])) {
-			if _, ok := methodsMap[sl[1]]; ok {
-				continue
-			}
+			continue
+		}
 
-			methodsMap[sl[1]] = struct{}{}
-			result = append(result, sl[1])
+		for _, s := range structs {
+			methods = append(methods, s+"."+method)
 		}
 	}
 
-	sort.Strings(result)
+	sort.Strings(methods)
 
-	return result, nil
+	return append([]string{".."}, methods...), nil
 }

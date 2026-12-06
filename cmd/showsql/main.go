@@ -12,6 +12,7 @@ var (
 	helpInfo = `Usage: showsql [OPTION]...
 
 -h     --help           show help information
+-v     --version        show version
 -p     --path=string    specify path to required file, works only with --method
 -m     --method=string  specify required method, works only with --path
 -k     --keep           keep generated files
@@ -27,6 +28,9 @@ var (
 func main() {
 	var help bool
 	pflag.BoolVarP(&help, "help", "h", false, "show help information")
+
+	var version bool
+	pflag.BoolVarP(&version, "version", "v", false, "show version")
 
 	var currentFilePath string
 	pflag.StringVarP(&currentFilePath, "path", "p", "", "specify file path")
@@ -59,6 +63,12 @@ func main() {
 
 	if help {
 		fmt.Println(helpInfo)
+
+		return
+	}
+
+	if version {
+		fmt.Println(showsql.Version())
 
 		return
 	}

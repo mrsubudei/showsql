@@ -334,7 +334,7 @@ func (g *stubGen) renderBody(w *bytes.Buffer, sig *types.Signature) {
 	if results.Len() > 0 {
 		vals := make([]string, results.Len())
 		for i := 0; i < results.Len(); i++ {
-			vals[i] = g.valueExpr(results.At(i).Type())
+			vals[i] = g.resultExpr(results.At(i).Type())
 		}
 
 		fmt.Fprintf(w, "\treturn %s\n", strings.Join(vals, ", "))
@@ -358,6 +358,17 @@ func (g *stubGen) callArgs(sig *types.Signature) ([]string, bool) {
 	}
 
 	return args, true
+}
+
+// resultExpr is valueExpr for results of stub methods and functions: bool
+// results are false, so "found in cache" / "already exists" branches are not
+// taken and the code goes on to the queries.
+func (g *stubGen) resultExpr(t types.Type) string {
+	if basic, ok := t.Underlying().(*types.Basic); ok && basic.Kind() == types.Bool {
+		return "false"
+	}
+
+	return g.valueExpr(t)
 }
 
 // valueExpr returns an expression producing a "safe" value of type t.

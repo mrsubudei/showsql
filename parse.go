@@ -6,90 +6,97 @@ import (
 	"go/ast"
 	"go/printer"
 	"go/token"
+	"go/types"
 	"os"
-	"strconv"
 	"strings"
 
+	"github.com/pkg/errors"
 	"gopkg.in/yaml.v3"
 )
 
 type SignatureData struct {
-	StructName string
-	MethodName string
+	StructName string // empty for plain functions
+	MethodName string // name of the enclosing declaration for closures
+	IsDecl     bool   // a declared function or method, not a closure
+	IsGeneric  bool   // the receiver type has type parameters
 	Arguments  []string
 	Returns    []string
 }
 
-func ExtractSignature(
-	file *ast.File,
-) map[string]SignatureData {
-	var (
-		result       = map[string]SignatureData{}
-		structName   string
-		nestingLevel int
-		methodName   string
-		args         []*ast.Field
-		returns      []*ast.Field
-	)
+// ExtractSignature returns signatures of all functions in the file (declared
+// functions, methods and closures) keyed by their position.
+func ExtractSignature(file *ast.File) map[token.Pos]SignatureData {
+	result := map[token.Pos]SignatureData{}
+
+	var decl SignatureData // the enclosing declaration
 
 	ast.Inspect(file, func(n ast.Node) bool {
-		switch expr := n.(type) {
+		switch fn := n.(type) {
 		case *ast.FuncDecl:
-			nestingLevel = 1
-			structName = "" // plain function
-			if expr.Recv != nil && len(expr.Recv.List) > 0 {
-				if starExpr, ok := expr.Recv.List[0].Type.(*ast.StarExpr); ok {
-					structName = exprToString(starExpr.X)
-				} else {
-					structName = exprToString(expr.Recv.List[0].Type)
-				}
+			structName, isGeneric := receiverTypeName(fn.Recv)
+			decl = SignatureData{
+				StructName: structName,
+				MethodName: fn.Name.Name,
+				IsDecl:     true,
+				IsGeneric:  isGeneric,
 			}
-
-			methodName = expr.Name.Name
-			if expr.Type.Params != nil {
-				args = expr.Type.Params.List
-			}
-			if expr.Type.Results != nil {
-				returns = expr.Type.Results.List
-			}
+			result[fn.Pos()] = withFuncType(decl, fn.Type)
 		case *ast.FuncLit:
-			nestingLevel++
-			args = []*ast.Field{}
-			if expr.Type.Params != nil {
-				args = expr.Type.Params.List
-			}
-			returns = []*ast.Field{}
-			if expr.Type.Results != nil {
-				returns = expr.Type.Results.List
-			}
+			closure := SignatureData{StructName: decl.StructName, MethodName: decl.MethodName}
+			result[fn.Pos()] = withFuncType(closure, fn.Type)
 		}
-
-		if methodName == "" {
-			return true
-		}
-
-		data := SignatureData{}
-		data.MethodName = methodName
-		data.StructName = structName
-
-		for _, param := range args {
-			for range fieldCount(param) {
-				data.Arguments = append(data.Arguments, exprToString(param.Type))
-			}
-		}
-
-		for _, result := range returns {
-			for range fieldCount(result) {
-				data.Returns = append(data.Returns, exprToString(result.Type))
-			}
-		}
-
-		result[structName+"_"+methodName+"_"+strconv.Itoa(nestingLevel)] = data
 
 		return true
 	})
 
 	return result
+}
+
+func withFuncType(data SignatureData, fnType *ast.FuncType) SignatureData {
+	if fnType.Params != nil {
+		for _, param := range fnType.Params.List {
+			for range fieldCount(param) {
+				data.Arguments = append(data.Arguments, exprToString(param.Type))
+			}
+		}
+	}
+
+	if fnType.Results != nil {
+		for _, result := range fnType.Results.List {
+			for range fieldCount(result) {
+				data.Returns = append(data.Returns, exprToString(result.Type))
+			}
+		}
+	}
+
+	return data
+}
+
+// receiverTypeName returns the receiver type name without pointer and type
+// parameters: "*Repo[T]" -> "Repo", true.
+func receiverTypeName(recv *ast.FieldList) (string, bool) {
+	if recv == nil || len(recv.List) == 0 {
+		return "", false
+	}
+
+	expr := recv.List[0].Type
+	if star, ok := expr.(*ast.StarExpr); ok {
+		expr = star.X
+	}
+
+	isGeneric := false
+	switch e := expr.(type) {
+	case *ast.IndexExpr:
+		expr, isGeneric = e.X, true
+	case *ast.IndexListExpr:
+		expr, isGeneric = e.X, true
+	}
+
+	if ident, ok := expr.(*ast.Ident); ok {
+		return ident.Name, isGeneric
+	}
+
+	return "", isGeneric
 }
 
 // fieldCount returns the number of values declared by a field:
@@ -102,50 +109,14 @@ func fieldCount(field *ast.Field) int {
 	return len(field.Names)
 }
 
+// exprToString prints a type expression; a variadic "...T" becomes "T", since
+// a single value of T is passed to it.
 func exprToString(expr ast.Expr) string {
-	switch t := expr.(type) {
-	case *ast.Ident:
-		return t.Name
-	case *ast.SelectorExpr:
-		return exprToString(t.X) + "." + t.Sel.Name
-	case *ast.StarExpr:
-		return "*" + exprToString(t.X)
-	case *ast.ArrayType:
-		lenStr := ""
-		if lenExpr, ok := t.Len.(*ast.BasicLit); ok {
-			lenStr = lenExpr.Value
-		}
-
-		return fmt.Sprintf("[%s]%s", lenStr, exprToString(t.Elt))
-	case *ast.MapType:
-		return fmt.Sprintf("map[%s]%s", exprToString(t.Key), exprToString(t.Value))
-	case *ast.ChanType:
-		chanDir := "chan "
-
-		return chanDir + exprToString(t.Value)
-	case *ast.FuncType:
-		params := []string{}
-		for _, param := range t.Params.List {
-			for range fieldCount(param) {
-				params = append(params, exprToString(param.Type))
-			}
-		}
-
-		results := []string{}
-		if t.Results != nil {
-			for _, result := range t.Results.List {
-				for range fieldCount(result) {
-					results = append(results, exprToString(result.Type))
-				}
-			}
-		}
-
-		return fmt.Sprintf("func(%s) (%s)", strings.Join(params, ", "), strings.Join(results, ", "))
-	case *ast.Ellipsis:
-		return exprToString(t.Elt)
-	default:
-		return "unknown"
+	if ellipsis, ok := expr.(*ast.Ellipsis); ok {
+		return types.ExprString(ellipsis.Elt)
 	}
+
+	return types.ExprString(expr)
 }
 
 func getImports(file *ast.File) []string {
@@ -217,11 +188,12 @@ var QueriesMap = map[string]map[string]struct{}{
 }
 
 type CallData struct {
-	ParentMethodName string
-	IsSqlizer        bool
-	SqlizerVarName   string
-	SqlVarName       string
-	SqlArgsVarName   string
+	// ParentFunc is the position of the enclosing function or closure
+	ParentFunc     token.Pos
+	IsSqlizer      bool
+	SqlizerVarName string
+	SqlVarName     string
+	SqlArgsVarName string
 	// RecvExpr is the expression the db method is called on, e.g. r.db
 	RecvExpr string
 	// SqlArgIdx is the index of the query (or Sqlizer) argument
@@ -238,116 +210,113 @@ func GetCallData(
 	squirrelImport string,
 ) map[int]CallData {
 	var (
-		result       = make(map[int]CallData)
-		currentFunc  string
-		nestingLevel int
-		funcEndLines = Stack{}
+		result = make(map[int]CallData)
+		funcs  []token.Pos // positions of the enclosing functions
+		stack  []ast.Node
 	)
 
 	ast.Inspect(node, func(n ast.Node) bool {
+		if n == nil {
+			switch stack[len(stack)-1].(type) {
+			case *ast.FuncDecl, *ast.FuncLit:
+				funcs = funcs[:len(funcs)-1]
+			}
+
+			stack = stack[:len(stack)-1]
+
+			return true
+		}
+
+		stack = append(stack, n)
+
 		switch expr := n.(type) {
-		case *ast.FuncDecl:
-			position := fset.Position(expr.End())
-			nestingLevel = 1
-			funcEndLines = Stack{}
-			funcEndLines.Add(position.Line)
-
-			if expr.Recv != nil && len(expr.Recv.List) > 0 {
-				receiverName := ""
-				switch t := expr.Recv.List[0].Type.(type) {
-				case *ast.Ident:
-					receiverName = t.Name
-				case *ast.StarExpr:
-					if ident, ok := t.X.(*ast.Ident); ok {
-						receiverName = ident.Name
-					}
-				}
-				currentFunc = receiverName + "_" + expr.Name.Name + "_" + strconv.Itoa(nestingLevel)
-			} else {
-				currentFunc = "_" + expr.Name.Name + "_" + strconv.Itoa(nestingLevel)
-			}
-		case *ast.FuncLit:
-			nestingLevel++
-			position := fset.Position(expr.End())
-			funcEndLines.Add(position.Line)
+		case *ast.FuncDecl, *ast.FuncLit:
+			funcs = append(funcs, n.Pos())
 		case *ast.CallExpr:
-			if fun, ok := expr.Fun.(*ast.SelectorExpr); ok {
-				baseIdent := getBaseIdentifier(fun.X)
-
-				if baseIdent != "" && baseIdent != squirrelImport {
-					isSqlizer := false
-					sqlArgIdx := 0
-					sqlizerVarName := ""
-					sqlVarName := ""
-					sqlArgsVarName := ""
-
-					switch {
-					case caseFunc("Exec", fun.Sel.Name):
-						sqlArgIdx = 1
-						if name, ok := getArgumentName(expr, 1, fset); ok {
-							sqlVarName = name
-						}
-						if name, ok := getArgumentName(expr, 2, fset); ok {
-							sqlArgsVarName = strings.TrimRight(name, ".")
-						}
-					case caseFunc("Get", fun.Sel.Name):
-						sqlArgIdx = 2
-						if name, ok := getArgumentName(expr, 2, fset); ok {
-							sqlVarName = name
-						}
-						if name, ok := getArgumentName(expr, 3, fset); ok {
-							sqlArgsVarName = strings.TrimRight(name, ".")
-						}
-					case caseFunc("Execx", fun.Sel.Name):
-						isSqlizer = true
-						sqlArgIdx = 1
-						if name, ok := getArgumentName(expr, 1, fset); ok {
-							sqlizerVarName = name
-						}
-					case caseFunc("Getx", fun.Sel.Name):
-						isSqlizer = true
-						sqlArgIdx = 2
-						if name, ok := getArgumentName(expr, 2, fset); ok {
-							sqlizerVarName = name
-						}
-					}
-
-					if sqlVarName == "" && sqlizerVarName == "" {
-						return true
-					}
-
-					if sqlArgsVarName == "" {
-						sqlArgsVarName = "nil"
-					}
-
-					position := fset.Position(expr.Pos())
-					currFuncEndLine := funcEndLines.Get()
-					for position.Line > currFuncEndLine {
-						nestingLevel--
-						funcEndLines.Delete()
-						currFuncEndLine = funcEndLines.Get()
-					}
-
-					currentFunc = removeSuffixNumber(currentFunc) + "_" + strconv.Itoa(nestingLevel)
-
-					result[position.Line] = CallData{
-						RecvExpr:         exprSource(fun.X, fset),
-						SqlArgIdx:        sqlArgIdx,
-						ParentMethodName: currentFunc,
-						IsSqlizer:        isSqlizer,
-						SqlizerVarName:   sqlizerVarName,
-						SqlVarName:       sqlVarName,
-						SqlArgsVarName:   sqlArgsVarName,
-						Pos:              position.Line,
-					}
-				}
+			if len(funcs) == 0 {
+				return true // package-level initialization
 			}
+
+			callData, ok := getCallData(expr, fset, squirrelImport)
+			if !ok {
+				return true
+			}
+
+			line := fset.Position(expr.Pos()).Line
+			callData.ParentFunc = funcs[len(funcs)-1]
+			callData.Pos = line
+			result[line] = callData
 		}
 
 		return true
 	})
 
 	return result
+}
+
+func getCallData(expr *ast.CallExpr, fset *token.FileSet, squirrelImport string) (CallData, bool) {
+	fun, ok := expr.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return CallData{}, false
+	}
+
+	baseIdent := getBaseIdentifier(fun.X)
+	if baseIdent == "" || baseIdent == squirrelImport {
+		return CallData{}, false
+	}
+
+	var data CallData
+
+	switch {
+	case caseFunc("Exec", fun.Sel.Name):
+		data.SqlArgIdx = 1
+	case caseFunc("Get", fun.Sel.Name):
+		data.SqlArgIdx = 2
+	case caseFunc("Execx", fun.Sel.Name):
+		data.SqlArgIdx = 1
+		data.IsSqlizer = true
+	case caseFunc("Getx", fun.Sel.Name):
+		data.SqlArgIdx = 2
+		data.IsSqlizer = true
+	default:
+		return CallData{}, false
+	}
+
+	name, ok := getArgumentName(expr, data.SqlArgIdx, fset)
+	if !ok {
+		return CallData{}, false
+	}
+
+	if data.IsSqlizer {
+		data.SqlizerVarName = name
+	} else {
+		data.SqlVarName = name
+		data.SqlArgsVarName = argsExpr(expr, data.SqlArgIdx+1, fset)
+	}
+
+	data.RecvExpr = exprSource(fun.X, fset)
+
+	return data, true
+}
+
+// argsExpr returns an expression with the query arguments starting at index
+// from: "args" for Exec(ctx, q, args...), "[]interface{}{id, name}" for
+// Exec(ctx, q, id, name), "nil" when there are none.
+func argsExpr(call *ast.CallExpr, from int, fset *token.FileSet) string {
+	if from >= len(call.Args) {
+		return "nil"
+	}
+
+	if call.Ellipsis.IsValid() && from == len(call.Args)-1 {
+		return exprSource(call.Args[from], fset)
+	}
+
+	parts := make([]string, 0, len(call.Args)-from)
+	for _, arg := range call.Args[from:] {
+		parts = append(parts, exprSource(arg, fset))
+	}
+
+	return "[]interface{}{" + strings.Join(parts, ", ") + "}"
 }
 
 func getArgumentName(callExpr *ast.CallExpr, idx int, fset *token.FileSet) (string, bool) {
@@ -393,75 +362,41 @@ type MutationQueries struct {
 	Getx  []string `yaml:"getx"`
 }
 
-func ParseMutationQueries(queriesFile string) {
-	path := "scripts/showq.yaml"
+const defaultQueriesFile = "scripts/showsql.yaml"
+
+// ParseMutationQueries adds the db method names from the config file to the
+// default ones. A missing default config is not an error.
+func ParseMutationQueries(queriesFile string) error {
+	path := defaultQueriesFile
 	if queriesFile != "" {
 		path = queriesFile
 	}
 
 	f, err := os.ReadFile(path)
 	if err != nil {
-		return
+		if queriesFile == "" && os.IsNotExist(err) {
+			return nil
+		}
+
+		return errors.Wrap(err, "os.ReadFile")
 	}
 
 	var q MutationQueries
 
 	if err := yaml.Unmarshal(f, &q); err != nil {
-		return
+		return errors.Wrapf(err, "yaml.Unmarshal %s", path)
 	}
 
-	if len(q.Exec) != 0 {
-		QueriesMap["Exec"] = fillMap(q.Exec)
-	}
+	addQueries("Exec", q.Exec)
+	addQueries("Get", q.Get)
+	addQueries("Execx", q.Execx)
+	addQueries("Getx", q.Getx)
 
-	if len(q.Get) != 0 {
-		QueriesMap["Get"] = fillMap(q.Get)
-	}
-
-	if len(q.Execx) != 0 {
-		QueriesMap["Execx"] = fillMap(q.Execx)
-	}
-
-	if len(q.Getx) != 0 {
-		QueriesMap["Getx"] = fillMap(q.Getx)
-	}
+	return nil
 }
 
-func fillMap(names []string) map[string]struct{} {
-	execMap := make(map[string]struct{}, 3)
-	for _, v := range names {
-		execMap[v] = struct{}{}
+func addQueries(group string, names []string) {
+	for _, name := range names {
+		QueriesMap[group][name] = struct{}{}
 	}
-
-	return execMap
-}
-
-func removeSuffixNumber(str string) string {
-	sl := strings.Split(str, "_")
-
-	return strings.Join(sl[:len(sl)-1], "_")
-}
-
-type Stack struct {
-	sl []int
-}
-
-func (s *Stack) Add(n int) {
-	s.sl = append(s.sl, n)
-}
-
-func (s *Stack) Get() int {
-	if len(s.sl) > 0 {
-		return s.sl[len(s.sl)-1]
-	}
-
-	return 0
-}
-
-func (s *Stack) Delete() {
-	if len(s.sl) <= 1 {
-		return
-	}
-
-	s.sl = s.sl[:len(s.sl)-1]
 }

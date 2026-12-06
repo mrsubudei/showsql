@@ -25,10 +25,12 @@ Alternatively, run it with the -p={path to file} and -m={method name} flags:
 showsql -p=internal/repo/users/store.go -m=GetByID [OPTION]...
 ```
 
+If several types in the file have a method with the same name, specify the type: `-m=UserRepo.GetByID`. In the navigation interface such methods are shown as `Type.Method`.
+
 # How it works
 The utility copies the files containing the queries into a temporary directory, `cmd/showsql_tmp`, generates a `main.go` entry point and a `showsql_stubs.go` file with interface stubs, runs it, and then deletes the temporary directory. To keep the temporary directory, run with the `-k` flag.
 _______________________________________________________________________________________________
-Only methods are supported; plain functions are not processed.
+Only methods can be called; plain functions are not shown and cannot be passed with `-m`, but database calls inside plain functions are printed when the method calls them. Methods of generic types (`func (r *Repo[T]) ...`) are not supported.
 _______________________________________________________________________________________________
 The fields of the repository struct are populated before the method is called, so the code can call methods on them (for example, `s.someField.SomeMethod`) before the database call:
 - interface fields (declared in your project, in the standard library or in a third-party library) get generated stubs, see below;
@@ -40,7 +42,7 @@ The fields of the repository struct are populated before the method is called, s
 Pointers to third-party structs (`*sql.DB`, `*zap.Logger`, `*pgxpool.Pool` and so on), unexported fields of structs from other packages, slices, maps and channels keep zero values, so calling methods on them before the database call still panics. Constructors are not called.
 _______________________________________________________________________________________________
 
-By default, the utility looks for the following database calls: `Get`, `Getx`, `Select`, `Selectx`, `Exec`, `Execx`, `Query`, `Queryx`, `QueryRow`, `QueryxRow`, and inserts early `return` statements at those points, since no database connection is initialized. If your code uses other method names, you can list them in the `showsql.yaml` config file. By default, the file is expected at `scripts/showsql.yaml`. You can specify a different path with the `-f={path to file}` flag.
+By default, the utility looks for the following database calls: `Get`, `Getx`, `Select`, `Selectx`, `Exec`, `Execx`, `Query`, `Queryx`, `QueryRow`, `QueryxRow`, and inserts early `return` statements at those points, since no database connection is initialized. If your code uses other method names, you can list them in the `showsql.yaml` config file; they are added to the default ones. Calls of squirrel builder methods (for example, `psql.Select("id", "name", "email")`) and calls whose query argument is not a string (or not a `Sqlizer` for the `execx` and `getx` groups) are not treated as database calls. By default, the file is expected at `scripts/showsql.yaml`. You can specify a different path with the `-f={path to file}` flag.
 
 Example config file:
 ```
@@ -76,7 +78,7 @@ ________________________________________________________________________________
 `context.Context` arguments are filled with `context.Background()`.
 
 For other interface arguments (and interface fields of the repository struct), stubs are generated: the utility loads the package with full type information, finds the interface wherever it is declared (your project, the standard library or a third-party library), and generates a type implementing every interface method. Stub methods:
-- return `nil` for `error`, `context.Background()` for `context.Context`, a stub for other interfaces (so `tx, _ := tm.Begin(ctx); tx.Commit(ctx)` works), and populated values for everything else;
+- return `nil` for `error`, `false` for `bool` (so branches like `if found := cache.Get(...); found { return }` are not taken), `context.Background()` for `context.Context`, a stub for other interfaces (so `tx, _ := tm.Begin(ctx); tx.Commit(ctx)` works), and populated values for everything else;
 - call their function arguments, so code inside callbacks is executed, for example a query built inside a transaction wrapper `tm.WithTx(ctx, func(ctx context.Context, tx Tx) error {...})`.
 
 An interface cannot be stubbed if it has unexported methods from another package (for example, `testing.TB`) or uses types that cannot be imported (internal packages of other modules). In this case `nil` is passed.
@@ -85,7 +87,7 @@ An interface cannot be stubbed if it has unexported methods from another package
 -v, version
 -h, help
 -p=string, path to the file
--m=string, method name
+-m=string, method name (or Type.Method)
 -k, do not delete the temporary directory
 -i, fill all numeric arguments with the default value
 -s, fill all string arguments with the default value

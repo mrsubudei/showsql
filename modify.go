@@ -3,6 +3,7 @@ package showsql
 import (
 	"bufio"
 	"fmt"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +14,7 @@ import (
 func CopyAndModifyFiles(
 	srcDir, destDir, fileName string,
 	callDataMap map[int]CallData,
-	signatureMap map[string]SignatureData,
+	signatureMap map[token.Pos]SignatureData,
 ) error {
 	err := os.MkdirAll(destDir, os.ModePerm)
 	if err != nil {
@@ -47,7 +48,7 @@ func CopyAndModifyFiles(
 func copyFile(
 	src, dest, fileName string,
 	callDataMap map[int]CallData,
-	signatureMap map[string]SignatureData,
+	signatureMap map[token.Pos]SignatureData,
 ) error {
 	if !strings.HasSuffix(src, ".go") {
 		return nil
@@ -95,7 +96,7 @@ func copyFile(
 			continue
 		}
 
-		signatureData, hasSignatureData := signatureMap[callData.ParentMethodName]
+		signatureData, hasSignatureData := signatureMap[callData.ParentFunc]
 		if !hasSignatureData {
 			// unsupported function (e.g. generic receiver): leave the call as is,
 			// it only matters if the target method reaches it
