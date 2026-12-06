@@ -5,7 +5,7 @@ showsql is a utility that analyzes Go code, extracts SQL queries built with gith
 
 # Installation
 ```
-go install github.com/mrsubudei/showsql@latest
+go install github.com/mrsubudei/showsql/cmd/showsql@latest
 ```
 
 # Usage
@@ -95,3 +95,24 @@ An interface cannot be stubbed if it has unexported methods from another package
 -t, fill all time.Time arguments with the default value
 -n=int, number of elements in filled slices, arrays, and maps (maximum 10)
 -f=string, path to the config file listing the database call methods
+
+# Limitations
+The utility runs your code with generated input, so it cannot handle every case. Known limitations:
+
+- Methods of generic types (`func (r *Repo[T]) Get(...)`) are not supported.
+- Only methods can be passed with `-m`; plain functions cannot (database calls inside them are printed when the method calls them).
+- Unexported methods are not shown in the navigation interface, but they can be passed with `-m`.
+- Constructors are not called. Fields are populated by the rules described above, so pointers to third-party structs (`*sql.DB`, `*zap.Logger` and so on), unexported fields of structs from other packages, slices, maps and channels keep zero values; calling methods on them before the database call panics.
+- If the database is a concrete type (for example, `*sqlx.DB` or `*pgxpool.Pool`) and not an interface, only the first query of the method is printed.
+- Interfaces with unexported methods from another package (for example, `testing.TB`), or with types from internal packages of other modules, cannot be stubbed; `nil` is passed instead.
+- Stubs do nothing and return fixed values, so code that checks for `nil`, uses type assertions to concrete types or depends on the returned data may take a different branch than in production. Only the queries on the executed branch are printed.
+- Database methods are recognized by name (see the config file above), and the position of the query argument is fixed for each group.
+- Code is inserted line by line before the database call, so a database call inside a multi-line expression, or two database calls on the same line, may not be handled.
+- The package is copied into `cmd/showsql_tmp` and compiled as `package main`: `init` functions of the package are executed, and `//go:embed` directives with relative paths do not work.
+- The utility must be run from the module root (the directory with `go.mod`), and the Go toolchain must be installed.
+
+# AI assistance
+The idea of the utility and its original implementation are mine. Later I developed it together with Claude.
+
+- generating stubs for interfaces passed as method arguments and populating the fields of the repository struct (using `go/packages` and `go/types`);
+- end-to-end golden tests and unit tests, the Makefile, the CI workflow and the linter config.
