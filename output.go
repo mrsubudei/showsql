@@ -115,7 +115,8 @@ func FormatSQL(query string) string {
 			nestingLevel--
 		}
 
-		sb.WriteString(word + " ")
+		sb.WriteString(word)
+		sb.WriteByte(' ')
 
 		if word == "(" {
 			nestingLevel++

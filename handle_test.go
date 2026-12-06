@@ -18,6 +18,10 @@ var update = flag.Bool("update", false, "update golden files")
 //
 //	go test -run TestHandle -update
 func TestHandle(t *testing.T) {
+	if testing.Short() {
+		t.Skip("end-to-end test: runs go run for every scenario")
+	}
+
 	tests := []struct {
 		name   string
 		file   string
