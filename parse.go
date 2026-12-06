@@ -76,13 +76,15 @@ func ExtractSignature(
 		data.StructName = structName
 
 		for _, param := range args {
-			for range param.Names {
+			for range fieldCount(param) {
 				data.Arguments = append(data.Arguments, exprToString(param.Type))
 			}
 		}
 
 		for _, result := range returns {
-			data.Returns = append(data.Returns, exprToString(result.Type))
+			for range fieldCount(result) {
+				data.Returns = append(data.Returns, exprToString(result.Type))
+			}
 		}
 
 		result[structName+"_"+methodName+"_"+strconv.Itoa(nestingLevel)] = data
@@ -91,6 +93,16 @@ func ExtractSignature(
 	})
 
 	return result
+}
+
+// fieldCount returns the number of values declared by a field:
+// "a, b int" declares two, an unnamed "int" declares one.
+func fieldCount(field *ast.Field) int {
+	if len(field.Names) == 0 {
+		return 1
+	}
+
+	return len(field.Names)
 }
 
 func exprToString(expr ast.Expr) string {
@@ -117,13 +129,17 @@ func exprToString(expr ast.Expr) string {
 	case *ast.FuncType:
 		params := []string{}
 		for _, param := range t.Params.List {
-			params = append(params, exprToString(param.Type))
+			for range fieldCount(param) {
+				params = append(params, exprToString(param.Type))
+			}
 		}
 
 		results := []string{}
 		if t.Results != nil {
 			for _, result := range t.Results.List {
-				results = append(results, exprToString(result.Type))
+				for range fieldCount(result) {
+					results = append(results, exprToString(result.Type))
+				}
 			}
 		}
 
