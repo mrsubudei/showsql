@@ -20,7 +20,7 @@ type DB interface {
 	ArgsFirst(ctx context.Context, args []any, query string) (int64, error)
 	Labeled(ctx context.Context, label string, query string, args ...any) error
 	OneByOne(ctx context.Context, query string, args ...any) error
-	// a known name (exec group: the query is the 2nd argument), other order
+	// dest before the query
 	Query(ctx context.Context, dest any, query string, args ...any) error
 
 	// Sqlizer
@@ -63,7 +63,7 @@ func (r *Repo) Mixed(ctx context.Context, id int, name string) error {
 		return err
 	}
 
-	// a known name with another order
+	// dest before the query
 	sql6, args6, _ := sq.Select("*").From("f").Where(sq.Eq{"id": id}).ToSql()
 	if err := r.db.Query(ctx, &dst, sql6, args6...); err != nil {
 		return err

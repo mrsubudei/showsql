@@ -14,8 +14,6 @@ type DB interface {
 	Exec(ctx context.Context, q string, args ...interface{}) (int, error)
 }
 
-type Query string
-
 var psql = sq.StatementBuilder.PlaceholderFormat(sq.Dollar)
 
 type Repo struct {
@@ -40,9 +38,8 @@ func (r *Repo) Load(ctx context.Context, id int) error {
 	}
 
 	sql, args, _ := q3.ToSql()
-	named := Query(sql)
 
-	return r.db.Get(ctx, &dst, string(named), args...)
+	return r.db.Get(ctx, &dst, sql, args...)
 }
 
 // Args: arguments passed one by one.

@@ -1,5 +1,5 @@
-// Package auto checks detecting database calls by their arguments, without
-// known method names.
+// Package auto checks detecting database calls by their arguments, whatever
+// the methods are called.
 package auto
 
 import (
@@ -16,7 +16,6 @@ import (
 type DB interface {
 	Fetch(ctx context.Context, dst any, q sq.Sqlizer) error
 	Run(ctx context.Context, label string, query string, args ...any) (int64, error)
-	// the name is known (getx group: Sqlizer is the 3rd argument), but here
 	// the Sqlizer goes before dest: the position is found by the type
 	Getx(ctx context.Context, sqlizer sq.Sqlizer, dest interface{}) error
 }

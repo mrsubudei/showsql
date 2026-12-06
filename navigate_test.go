@@ -17,9 +17,8 @@ func TestFlagsCommandArgs(t *testing.T) {
 			flags: Flags{
 				KeepGenerated: true, AllIntsZero: true, AllStrsEmpty: true,
 				AllboolsFalse: true, AllTimeEmpty: true, ElemsCount: 3,
-				QueriesFile: "scripts/my queries.yaml",
 			},
-			want: []string{"-k", "-i", "-s", "-b", "-t", "-n=3", "-f='scripts/my queries.yaml'"},
+			want: []string{"-k", "-i", "-s", "-b", "-t", "-n=3"},
 		},
 		{name: "zero elements", flags: Flags{ElemsCount: 0}, want: []string{"-n=0"}},
 	}

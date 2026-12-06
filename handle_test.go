@@ -43,18 +43,16 @@ func TestHandle(t *testing.T) {
 
 		// detection by arguments, without known method names
 		{name: "auto_detect_by_args", file: "auto/auto.go", method: "Load"},
-		{name: "known_name_other_position", file: "auto/auto.go", method: "First"},
+		{name: "sqlizer_before_dest", file: "auto/auto.go", method: "First"},
 		{name: "mixed_argument_order", file: "order/order.go", method: "Mixed"},
 		{name: "no_context", file: "noctx/noctx.go", method: "Load"},
 		{name: "no_context_literal", file: "noctx/noctx.go", method: "Literal"},
-		{name: "database_sql_without_config", file: "multi/multi.go", method: "Raw"},
+		{name: "no_context_const", file: "noctx/noctx.go", method: "Const"},
+		{name: "literal_not_first_is_skipped", file: "noctx/noctx.go", method: "LiteralAfterDest"},
 
 		// several db calls
 		{name: "all_calls_printed", file: "multi/multi.go", method: "Sync"},
-		{
-			name: "concrete_db_stops_after_first", file: "multi/multi.go", method: "Raw",
-			flags: Flags{QueriesFile: "multi/showsql.yaml"},
-		},
+		{name: "concrete_db_stops_after_first", file: "multi/multi.go", method: "Raw"},
 
 		// stubs and fields
 		{name: "interface_args", file: "argstubs/argstubs.go", method: "Archive"},
@@ -82,14 +80,6 @@ func TestHandle(t *testing.T) {
 		{name: "plain_function", file: "multi/multi.go", method: "deleteAll", wantErr: "there is no deleteAll method"},
 		{name: "unknown_method", file: "builder/builder.go", method: "Nope", wantErr: "there is no Nope method"},
 		{name: "not_go_file", file: "go.mod", method: "Load", wantErr: "this is not .go file"},
-		{
-			name: "missing_config", file: "builder/builder.go", method: "Args",
-			flags: Flags{QueriesFile: "nope.yaml"}, wantErr: "open nope.yaml",
-		},
-		{
-			name: "bad_config", file: "builder/builder.go", method: "Args",
-			flags: Flags{QueriesFile: "bad.yaml"}, wantErr: "yaml.Unmarshal bad.yaml",
-		},
 	}
 
 	goldenDir, err := filepath.Abs(filepath.Join("testdata", "golden"))

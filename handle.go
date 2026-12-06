@@ -23,7 +23,6 @@ type Flags struct {
 	AllboolsFalse bool
 	AllTimeEmpty  bool
 	ElemsCount    int
-	QueriesFile   string
 	// Stdout and Stderr receive the output of the generated program
 	// (os.Stdout and os.Stderr when nil)
 	Stdout io.Writer
@@ -40,10 +39,6 @@ func Handle(
 
 	if flags.Stderr == nil {
 		flags.Stderr = os.Stderr
-	}
-
-	if err := ParseMutationQueries(flags.QueriesFile); err != nil {
-		return errors.Wrap(err, "ParseMutationQueries")
 	}
 
 	// filepath.Walk yields cleaned paths, so "./repo/x.go" must become "repo/x.go"
@@ -81,16 +76,18 @@ func Handle(
 		Imports:        allImports,
 	}
 
+	// database calls are detected by the types of their arguments, so the
+	// package must load
 	stubPlan, err := BuildStubs(srcDir, fileName, signatureData.StructName, signatureData.MethodName)
 	if err != nil {
-		_, _ = fmt.Fprintf(flags.Stderr, "showsql: interface stubs are disabled: %v\n", err)
-	} else {
-		if len(stubPlan.ArgExprs) == len(generateData.Arguments) {
-			generateData.ArgExprs = stubPlan.ArgExprs
-		}
-
-		generateData.HasReceiver = stubPlan.HasReceiver
+		return errors.Wrap(err, "load package")
 	}
+
+	if len(stubPlan.ArgExprs) == len(generateData.Arguments) {
+		generateData.ArgExprs = stubPlan.ArgExprs
+	}
+
+	generateData.HasReceiver = stubPlan.HasReceiver
 
 	callDataMap := ClassifyCalls(candidates, stubPlan)
 	if len(callDataMap) == 0 {
@@ -111,10 +108,8 @@ func Handle(
 		defer deleteTmpFolder(destDir, !cmdDirExisted)
 	}
 
-	if stubPlan != nil {
-		if err := os.WriteFile(destDir+"/showsql_stubs.go", stubPlan.File, 0644); err != nil {
-			return errors.Wrap(err, "os.WriteFile")
-		}
+	if err := os.WriteFile(destDir+"/showsql_stubs.go", stubPlan.File, 0644); err != nil {
+		return errors.Wrap(err, "os.WriteFile")
 	}
 
 	if err := GeneratePopulatingFile(flags, destDir+"/showsql_populate.go"); err != nil {

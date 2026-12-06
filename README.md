@@ -3,6 +3,8 @@
 # Description
 showsql is a utility that analyzes Go code, extracts SQL queries built with github.com/Masterminds/squirrel, and prints them to stdout.
 
+When a query is built with a squirrel builder, it is often hard to tell from the code what SQL it produces: conditions are added in branches, columns come from constants, and so on. Calling `ToSql()` and printing the result is not always simple either: the code may run asynchronously, in a cron job, or only in specific cases. showsql runs the method you choose with generated arguments and prints the queries it builds, without changing your code and without a database.
+
 # Installation
 ```
 go install github.com/mrsubudei/showsql/cmd/showsql@latest
@@ -42,38 +44,23 @@ The fields of the repository struct are populated before the method is called, s
 Pointers to third-party structs (`*sql.DB`, `*zap.Logger`, `*pgxpool.Pool` and so on), unexported fields of structs from other packages, slices, maps and channels keep zero values, so calling methods on them before the database call still panics. Constructors are not called.
 _______________________________________________________________________________________________
 
-Database calls are detected automatically by their arguments, whatever the method is called, so in most cases no config is needed. A call is a database call if one of its arguments is:
-- a `Sqlizer`, i.e. a value with a `ToSql` method, for example a squirrel builder: `r.db.Getx(ctx, &dst, query)`;
-- a string variable assigned from `ToSql()`: `sql, args, err := query.ToSql()` and then `r.db.Exec(ctx, sql, args...)`.
+A database call is any call that gets a squirrel builder or the result of its `ToSql()`, whatever the method is called:
+- a builder (any `Sqlizer`, i.e. a value with a `ToSql` method): `r.db.Getx(ctx, &dst, query)`;
+- the query string from `ToSql()` and its arguments: `sql, args, err := query.ToSql()`, then `r.db.Exec(ctx, sql, args...)`.
 
-The position of the argument does not matter, and the context is not required (`r.db.Exec(sql, args...)` works too). For a string query, the query arguments are the variable assigned from the same `ToSql()` call (`args` above), wherever it is passed: `r.db.Run(ctx, sql, args, WithRetry(3))` and `r.db.Run(ctx, args, sql)` print the right arguments. If it is not passed (the arguments are passed one by one), everything after the query is treated as the query arguments. To skip helpers and loggers, the called function or method must return an `error` as its last result and must not be declared in squirrel or in the standard library (except `database/sql`). Functions and methods of your package (wrappers) are not treated as database calls: they are executed, and the database call inside them is detected. Methods of interfaces declared in your package are database calls.
+The order of the arguments does not matter: the context, `dest`, labels and options can go anywhere, and the context is not required. Calls of squirrel builder methods (`psql.Select("id", "name")`), standard library functions (except `database/sql`) and functions that do not return an `error` as the last result are not treated as database calls. Wrappers declared in your package are executed, and the database call inside them is printed.
+
+A query in a string literal or a constant is supported only in a fixed position: as the first argument, or the first after the context, followed by the query arguments: `r.db.Exec(ctx, "UPDATE users SET name = ? WHERE id = ?", name, id)`. The literal must start with an SQL keyword (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `WITH` and so on).
+
+| Query argument | Detected |
+|---|---|
+| `r.db.Exec(ctx, "UPDATE ...", id)`, `r.db.Exec("UPDATE ...", id)` | yes |
+| a constant: `const q = "UPDATE ..."`, then `r.db.Exec(ctx, q, id)` | yes |
+| a literal in another position: `r.db.Select(ctx, &dst, "SELECT ...", id)` | no |
+| a string variable, field or parameter: `r.db.Exec(ctx, r.query, id)` | no |
+| a built string: `fmt.Sprintf(...)`, `q + " FOR UPDATE"` | no |
 
 An early `return` is inserted before each database call, since no database connection is initialized (see below for calls on stubs).
-
-If a call is not detected automatically, for example the query is passed as a string literal or is built without `ToSql`, it is found by the method name. A string literal that starts with an SQL keyword (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `WITH` and so on) is taken as the query wherever it is passed; otherwise the position of the query is given by the group of the method below. By default, these names are known: `Get`, `Getx`, `Select`, `Selectx`, `Exec`, `Execx`, `Query`, `Queryx`, `QueryRow`, `QueryxRow`. Other names can be listed in the `showsql.yaml` config file; they are added to the default ones. A call found by name is skipped if its query argument is not a string (or not a `Sqlizer` for the `execx` and `getx` groups), and calls of squirrel builder methods (for example, `psql.Select("id", "name", "email")`) are never treated as database calls. By default, the file is expected at `scripts/showsql.yaml`. You can specify a different path with the `-f={path to file}` flag.
-
-Example config file:
-```
-exec:
-- ExecContext
-- QueryContext
-- QueryRowContext
-get:
-- GetContext
-- SelectContext
-execx:
-- ExecxContext
-- QueryxContext
-- QueryxRowContext
-getx:
-- GetxContext
-- SelectxContext
-```
-
-The `exec` group is for methods with the arguments `(ctx context.Context, query string, args ...interface{})`  
-The `get` group is for methods with the arguments `(ctx context.Context, dest interface{}, query string, args ...interface{})`  
-The `execx` group is for methods with the arguments `(ctx context.Context, sq Sqlizer)`  
-The `getx` group is for methods with the arguments `(ctx context.Context, dest interface{}, sqlizer Sqlizer)`  
 _______________________________________________________________________________________________
 If a method contains two or more database calls, all queries are printed in the order they are executed, provided the database is a field or argument of an interface type: it gets a stub, so each call is executed and does nothing. If the database is a concrete type (for example, `*sqlx.DB` or `*pgxpool.Pool`), an early `return` is made after the first query is printed, so only the first query is shown.
 _______________________________________________________________________________________________
@@ -102,7 +89,6 @@ An interface cannot be stubbed if it has unexported methods from another package
 -b, fill all boolean arguments with the default value  
 -t, fill all time.Time arguments with the default value  
 -n=int, number of elements in filled slices, arrays, and maps (maximum 10)  
--f=string, path to the config file listing the database call methods  
 
 # Limitations
 The utility runs your code with generated input, so it cannot handle every case. Known limitations:
@@ -114,7 +100,9 @@ The utility runs your code with generated input, so it cannot handle every case.
 - If the database is a concrete type (for example, `*sqlx.DB` or `*pgxpool.Pool`) and not an interface, only the first query of the method is printed.
 - Interfaces with unexported methods from another package (for example, `testing.TB`), or with types from internal packages of other modules, cannot be stubbed; `nil` is passed instead.
 - Stubs do nothing and return fixed values, so code that checks for `nil`, uses type assertions to concrete types or depends on the returned data may take a different branch than in production. Only the queries on the executed branch are printed.
-- Automatic detection needs the package to compile (it uses type information). Calls whose query is neither a `Sqlizer` nor a variable assigned from `ToSql()` are found only by the method name, and for them the position of the query argument is fixed for each group of the config file.
+- The package must compile: database calls are detected by the types of their arguments.
+- The query must be passed as a builder or as the string variable from `ToSql()` itself. A string changed after `ToSql()` (`sql + " FOR UPDATE"`, `fmt.Sprintf(...)`, a type conversion), a query received as a `string` parameter or returned by your own helper instead of `ToSql()` is not detected.
+- A query in a string literal or a constant is detected only as the first argument or the first after the context, and only if it starts with an SQL keyword; everything after it is printed as the query arguments. A query in a string variable, a field or the result of `fmt.Sprintf` is not detected.
 - A wrapper declared in your package in another file than the method is executed as is: the database call inside it is not printed (and panics if the database is not a stub).
 - Code is inserted line by line before the database call, so a database call inside a multi-line expression, or two database calls on the same line, may not be handled.
 - The package is copied into `cmd/showsql_tmp` and compiled as `package main`: `init` functions of the package are executed, and `//go:embed` directives with relative paths do not work.
@@ -123,5 +111,6 @@ The utility runs your code with generated input, so it cannot handle every case.
 # AI assistance
 The idea of the utility and its original implementation are mine. Later I developed it together with Claude.
 
+- detecting database calls automatically by their arguments (a squirrel builder or the result of `ToSql()` in any position), instead of method names from a config file;
 - generating stubs for interfaces passed as method arguments and populating the fields of the repository struct (using `go/packages` and `go/types`);
 - end-to-end golden tests and unit tests, the Makefile, the CI workflow and the linter config.

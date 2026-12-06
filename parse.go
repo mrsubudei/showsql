@@ -7,11 +7,7 @@ import (
 	"go/printer"
 	"go/token"
 	"go/types"
-	"os"
 	"strings"
-
-	"github.com/pkg/errors"
-	"gopkg.in/yaml.v3"
 )
 
 type SignatureData struct {
@@ -160,39 +156,6 @@ func getSquirrelImport(allImports []string) string {
 	return result
 }
 
-var caseFunc = func(key, name string) bool {
-	_, ok := QueriesMap[key][name]
-
-	return ok
-}
-
-// QueriesMap holds the db method names by group; it is rebuilt from
-// defaultQueries and the config file on every ParseMutationQueries call.
-var QueriesMap = defaultQueries()
-
-func defaultQueries() map[string]map[string]struct{} {
-	return map[string]map[string]struct{}{
-		"Exec": {
-			"Exec":     {},
-			"Query":    {},
-			"QueryRow": {},
-		},
-		"Get": {
-			"Get":    {},
-			"Select": {},
-		},
-		"Execx": {
-			"Execx":     {},
-			"Queryx":    {},
-			"QueryxRow": {},
-		},
-		"Getx": {
-			"Getx":    {},
-			"Selectx": {},
-		},
-	}
-}
-
 type CallData struct {
 	// ParentFunc is the position of the enclosing function or closure
 	ParentFunc     token.Pos
@@ -213,10 +176,6 @@ type CallData struct {
 	ArgSources []string
 	// HasEllipsis means the last argument is passed as args...
 	HasEllipsis bool
-	// NameIdx is the query argument index by the method name (QueriesMap),
-	// -1 when the name is not known
-	NameIdx     int
-	NameSqlizer bool
 }
 
 // setQuery sets the query (or Sqlizer) argument and the query arguments:
@@ -312,75 +271,33 @@ func getCallData(expr *ast.CallExpr, fset *token.FileSet, squirrelImport string)
 	data := CallData{
 		RecvExpr:    exprSource(fun.X, fset),
 		HasEllipsis: expr.Ellipsis.IsValid(),
-		NameIdx:     -1,
 	}
 
 	for _, arg := range expr.Args {
 		data.ArgSources = append(data.ArgSources, exprSource(arg, fset))
 	}
 
-	switch {
-	case caseFunc("Exec", fun.Sel.Name):
-		data.NameIdx = 1
-	case caseFunc("Get", fun.Sel.Name):
-		data.NameIdx = 2
-	case caseFunc("Execx", fun.Sel.Name):
-		data.NameIdx, data.NameSqlizer = 1, true
-	case caseFunc("Getx", fun.Sel.Name):
-		data.NameIdx, data.NameSqlizer = 2, true
-	}
-
-	if data.NameIdx >= len(data.ArgSources) {
-		data.NameIdx = -1
-	}
-
 	return data, true
 }
 
 // ClassifyCalls keeps the database calls among the candidates, at most one
-// per line (the outermost). With type information (plan != nil) a call is
-// detected automatically by its arguments, see CallInfo.AutoIdx; otherwise,
-// and when automatic detection finds nothing, by the method name.
+// per line (the outermost). A call is detected by its arguments, see
+// CallInfo.AutoIdx.
 func ClassifyCalls(candidates map[int][]CallData, plan *StubPlan) map[int]CallData {
 	result := make(map[int]CallData)
 
 	for line, calls := range candidates {
 		for _, cd := range calls {
-			var (
-				ci      CallInfo
-				hasInfo bool
-			)
-
-			if plan != nil {
-				ci, hasInfo = plan.Calls[fmt.Sprintf("%d:%s", line, cd.RecvExpr)]
-			}
-
-			ok := false
-
-			switch {
-			case hasInfo && ci.Squirrel:
-				// builder methods like psql.Select("a", "b", "c")
-			case hasInfo && ci.AutoIdx >= 0:
-				ok = cd.setQuery(ci.AutoIdx, ci.AutoSqlizer, ci.AutoArgsIdx)
-			case cd.NameIdx >= 0:
-				idx := cd.NameIdx
-
-				// a query in a string literal wherever it is: the positions
-				// of the config groups assume ctx as the first argument
-				if hasInfo && !cd.NameSqlizer && ci.SQLConstIdx >= 0 {
-					idx = ci.SQLConstIdx
-				}
-
-				if !hasInfo || ci.IsQueryArg(idx, cd.NameSqlizer) {
-					ok = cd.setQuery(idx, cd.NameSqlizer, -1)
-				}
-			}
-
-			if !ok {
+			ci, ok := plan.Calls[fmt.Sprintf("%d:%s", line, cd.RecvExpr)]
+			if !ok || ci.Squirrel || ci.AutoIdx < 0 {
 				continue
 			}
 
-			cd.CheckStub = hasInfo && ci.ValueRecv
+			if !cd.setQuery(ci.AutoIdx, ci.AutoSqlizer, ci.AutoArgsIdx) {
+				continue
+			}
+
+			cd.CheckStub = ci.ValueRecv
 			result[line] = cd
 
 			break
@@ -424,53 +341,5 @@ func getBaseIdentifier(expr ast.Expr) string {
 		return getBaseIdentifier(e.Fun)
 	default:
 		return ""
-	}
-}
-
-type MutationQueries struct {
-	Exec  []string `yaml:"exec"`
-	Get   []string `yaml:"get"`
-	Execx []string `yaml:"execx"`
-	Getx  []string `yaml:"getx"`
-}
-
-const defaultQueriesFile = "scripts/showsql.yaml"
-
-// ParseMutationQueries adds the db method names from the config file to the
-// default ones. A missing default config is not an error.
-func ParseMutationQueries(queriesFile string) error {
-	QueriesMap = defaultQueries()
-
-	path := defaultQueriesFile
-	if queriesFile != "" {
-		path = queriesFile
-	}
-
-	f, err := os.ReadFile(path)
-	if err != nil {
-		if queriesFile == "" && os.IsNotExist(err) {
-			return nil
-		}
-
-		return errors.Wrap(err, "os.ReadFile")
-	}
-
-	var q MutationQueries
-
-	if err := yaml.Unmarshal(f, &q); err != nil {
-		return errors.Wrapf(err, "yaml.Unmarshal %s", path)
-	}
-
-	addQueries("Exec", q.Exec)
-	addQueries("Get", q.Get)
-	addQueries("Execx", q.Execx)
-	addQueries("Getx", q.Getx)
-
-	return nil
-}
-
-func addQueries(group string, names []string) {
-	for _, name := range names {
-		QueriesMap[group][name] = struct{}{}
 	}
 }

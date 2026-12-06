@@ -719,8 +719,6 @@ type CallInfo struct {
 	// Squirrel means Method is declared in the squirrel package (a builder
 	// method like Select, not a database call)
 	Squirrel bool
-	// Args are the types of the arguments (nil when unknown)
-	Args []types.Type
 	// AutoIdx is the index of the query argument found by its type, -1 when
 	// the call does not look like a database call; AutoSqlizer means it is a
 	// Sqlizer, not a string
@@ -730,26 +728,6 @@ type CallInfo struct {
 	// variable assigned from the same ToSql() call (sql, args, err :=
 	// q.ToSql()), wherever it is; -1 when there is no such argument
 	AutoArgsIdx int
-	// SQLConstIdx is the index of the first constant string argument that
-	// looks like SQL ("UPDATE users ..."), -1 when there is none
-	SQLConstIdx int
-}
-
-// IsQueryArg reports whether argument idx can be a query: a string, or a
-// value with a ToSql method when sqlizer is true. Unknown types are accepted.
-func (c CallInfo) IsQueryArg(idx int, sqlizer bool) bool {
-	if idx >= len(c.Args) || c.Args[idx] == nil {
-		return true
-	}
-
-	t := c.Args[idx]
-	if sqlizer {
-		return hasToSQL(t)
-	}
-
-	basic, ok := t.Underlying().(*types.Basic)
-
-	return ok && basic.Info()&types.IsString != 0
 }
 
 // collectCalls returns type information about selector calls in fileName.
@@ -801,12 +779,7 @@ func collectCalls(pkg *packages.Package, fileName string) map[string]CallInfo {
 
 			ci.Squirrel = obj != nil && obj.Pkg() != nil && obj.Pkg().Path() == squirrelPath
 
-			for _, arg := range call.Args {
-				ci.Args = append(ci.Args, info.TypeOf(arg))
-			}
-
 			ci.AutoIdx, ci.AutoSqlizer, ci.AutoArgsIdx = autoQueryArg(call, obj, pkg.Types, modulePath, info, toSQLVars)
-			ci.SQLConstIdx = sqlConstArg(call, info)
 
 			key := fmt.Sprintf("%d:%s", pkg.Fset.Position(call.Pos()).Line, exprSource(sel.X, pkg.Fset))
 			result[key] = ci
@@ -894,24 +867,34 @@ func autoQueryArg(
 		return i, false, argsIdx
 	}
 
+	// a string literal with SQL: the first argument or the first after the
+	// context, the rest are the query arguments
+	if i := sqlLiteralArg(call, info); i >= 0 {
+		return i, false, -1
+	}
+
 	return -1, false, -1
 }
 
-// sqlConstArg returns the index of the first constant string argument that
-// looks like SQL, -1 when there is none.
-func sqlConstArg(call *ast.CallExpr, info *types.Info) int {
-	for i, arg := range call.Args {
-		tv, ok := info.Types[arg]
-		if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
-			continue
-		}
-
-		if looksLikeSQL(constant.StringVal(tv.Value)) {
-			return i
-		}
+// sqlLiteralArg returns the index of the query passed as a string constant
+// that looks like SQL: Exec("UPDATE ...", args...) or Exec(ctx, "UPDATE ...",
+// args...); -1 otherwise.
+func sqlLiteralArg(call *ast.CallExpr, info *types.Info) int {
+	idx := 0
+	if len(call.Args) > 0 && isContext(info.TypeOf(call.Args[0])) {
+		idx = 1
 	}
 
-	return -1
+	if idx >= len(call.Args) {
+		return -1
+	}
+
+	tv, ok := info.Types[call.Args[idx]]
+	if !ok || tv.Value == nil || tv.Value.Kind() != constant.String || !looksLikeSQL(constant.StringVal(tv.Value)) {
+		return -1
+	}
+
+	return idx
 }
 
 var sqlStatementRe = regexp.MustCompile(

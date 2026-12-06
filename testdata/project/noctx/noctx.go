@@ -32,9 +32,26 @@ func (r *Repo) Load(ctx context.Context, id int, name string) error {
 	return r.db.Getx(sq.Select("*").From("c").Where(sq.Eq{"id": id}), &dst)
 }
 
-// Literal: a query in a string literal is found only by the method name.
+// Literal: a string literal with SQL as the first argument.
 func (r *Repo) Literal(ctx context.Context, name string) error {
 	_, err := r.db.Exec("UPDATE users SET x = 1 WHERE name = ?", name)
 
 	return err
+}
+
+const updateNameQuery = "UPDATE users SET name = ? WHERE id = ?"
+
+// Const: a constant with SQL instead of a literal.
+func (r *Repo) Const(ctx context.Context, id int, name string) error {
+	_, err := r.db.Exec(updateNameQuery, name, id)
+
+	return err
+}
+
+// LiteralAfterDest: a literal that is not the first argument (or the first
+// after the context) is not detected.
+func (r *Repo) LiteralAfterDest(ctx context.Context, name string) error {
+	var dst []int
+
+	return r.db.Select(&dst, "SELECT * FROM users WHERE name = ?", name)
 }

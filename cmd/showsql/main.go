@@ -22,7 +22,6 @@ var (
 -b     --bool           populate all boolean variables with false value
 -t     --time           populate all time variables with zero value
 -n     --number=int     specify the number of elements to populate slices, maps, arrays (0-10)
--f     --file=string    specify config file for mutation query names
 `
 )
 
@@ -56,9 +55,6 @@ func main() {
 
 	var elemsCount int
 	pflag.IntVarP(&elemsCount, "number", "n", 1, "number of elements to populate slices, maps, arrays ")
-
-	var queriesFile string
-	pflag.StringVarP(&queriesFile, "file", "f", "", "specify config file for mutation query names")
 
 	pflag.Parse()
 
@@ -98,7 +94,6 @@ func main() {
 		AllboolsFalse: allBoolsFalse,
 		AllTimeEmpty:  allTimeEmpty,
 		ElemsCount:    elemsCount,
-		QueriesFile:   queriesFile,
 	}
 
 	if currentFilePath != "" && methodName != "" {

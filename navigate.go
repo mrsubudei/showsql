@@ -201,10 +201,6 @@ func (f Flags) CommandArgs() []string {
 		args = append(args, fmt.Sprintf("-n=%d", f.ElemsCount))
 	}
 
-	if f.QueriesFile != "" {
-		args = append(args, "-f="+shellQuote(f.QueriesFile))
-	}
-
 	return args
 }
 
