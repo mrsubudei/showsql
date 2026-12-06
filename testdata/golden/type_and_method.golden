@@ -1,0 +1,7 @@
+
+sql:  UPDATE orders 
+SET x = 1 
+WHERE id = ? 
+
+args:  [7]
+

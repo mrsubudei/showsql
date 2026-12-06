@@ -1,0 +1,15 @@
+
+sql:  
+SELECT * 
+FROM g 
+WHERE a = ? AND b = ? 
+
+args:  [str1 str2]
+
+
+sql:  
+DELETE 
+FROM h 
+
+args:  []
+

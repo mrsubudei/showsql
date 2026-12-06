@@ -1,0 +1,7 @@
+
+sql:  UPDATE users 
+SET archived_at = $1, tx = $2 
+WHERE tag IN ($3) AND (str2) 
+
+args:  [2025-01-01 15:00:00 +0000 UTC str5 str3 <nil>]
+

@@ -1,0 +1,8 @@
+
+sql:  
+DELETE 
+FROM t 
+WHERE id = $1 
+
+args:  [7]
+

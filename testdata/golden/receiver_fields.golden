@@ -1,0 +1,8 @@
+
+sql:  UPDATE str2 
+SET archived_at = $1, by = $2 
+WHERE id = $3 
+LIMIT 13 
+
+args:  [2025-01-01 15:00:00 +0000 UTC str1 17]
+

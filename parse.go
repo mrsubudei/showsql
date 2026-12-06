@@ -166,25 +166,31 @@ var caseFunc = func(key, name string) bool {
 	return ok
 }
 
-var QueriesMap = map[string]map[string]struct{}{
-	"Exec": {
-		"Exec":     {},
-		"Query":    {},
-		"QueryRow": {},
-	},
-	"Get": {
-		"Get":    {},
-		"Select": {},
-	},
-	"Execx": {
-		"Execx":     {},
-		"Queryx":    {},
-		"QueryxRow": {},
-	},
-	"Getx": {
-		"Getx":    {},
-		"Selectx": {},
-	},
+// QueriesMap holds the db method names by group; it is rebuilt from
+// defaultQueries and the config file on every ParseMutationQueries call.
+var QueriesMap = defaultQueries()
+
+func defaultQueries() map[string]map[string]struct{} {
+	return map[string]map[string]struct{}{
+		"Exec": {
+			"Exec":     {},
+			"Query":    {},
+			"QueryRow": {},
+		},
+		"Get": {
+			"Get":    {},
+			"Select": {},
+		},
+		"Execx": {
+			"Execx":     {},
+			"Queryx":    {},
+			"QueryxRow": {},
+		},
+		"Getx": {
+			"Getx":    {},
+			"Selectx": {},
+		},
+	}
 }
 
 type CallData struct {
@@ -367,6 +373,8 @@ const defaultQueriesFile = "scripts/showsql.yaml"
 // ParseMutationQueries adds the db method names from the config file to the
 // default ones. A missing default config is not an error.
 func ParseMutationQueries(queriesFile string) error {
+	QueriesMap = defaultQueries()
+
 	path := defaultQueriesFile
 	if queriesFile != "" {
 		path = queriesFile

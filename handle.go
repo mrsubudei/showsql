@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/parser"
 	"go/token"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,12 +24,24 @@ type Flags struct {
 	AllTimeEmpty  bool
 	ElemsCount    int
 	QueriesFile   string
+	// Stdout and Stderr receive the output of the generated program
+	// (os.Stdout and os.Stderr when nil)
+	Stdout io.Writer
+	Stderr io.Writer
 }
 
 func Handle(
 	fileName, callMethodName string,
 	flags Flags,
 ) error {
+	if flags.Stdout == nil {
+		flags.Stdout = os.Stdout
+	}
+
+	if flags.Stderr == nil {
+		flags.Stderr = os.Stderr
+	}
+
 	if err := ParseMutationQueries(flags.QueriesFile); err != nil {
 		return errors.Wrap(err, "ParseMutationQueries")
 	}
@@ -73,7 +86,7 @@ func Handle(
 
 	stubPlan, err := BuildStubs(srcDir, fileName, signatureData.StructName, signatureData.MethodName)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "showsql: interface stubs are disabled: %v\n", err)
+		fmt.Fprintf(flags.Stderr, "showsql: interface stubs are disabled: %v\n", err)
 	} else {
 		if len(stubPlan.ArgExprs) == len(generateData.Arguments) {
 			generateData.ArgExprs = stubPlan.ArgExprs
@@ -147,17 +160,17 @@ func Handle(
 		return errors.Wrap(err, "os.WriteFile")
 	}
 
-	err = executeMain(destDir)
+	err = executeMain(destDir, flags.Stdout, flags.Stderr)
 
 	return errors.Wrap(err, "executeMain")
 }
 
-func executeMain(destDir string) error {
+func executeMain(destDir string, stdout, stderr io.Writer) error {
 	cmd := exec.Command("go", "run", "./"+destDir)
 	// stream the output, so compile errors, panics and the queries printed
 	// before a panic are visible
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 
 	if err := cmd.Run(); err != nil {
 		return errors.Wrapf(err, "generated program failed, run with -k to inspect %s", destDir)

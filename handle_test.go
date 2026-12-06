@@ -1,0 +1,143 @@
+package showsql
+
+import (
+	"bytes"
+	"flag"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+var update = flag.Bool("update", false, "update golden files")
+
+// TestHandle runs showsql on the scenarios in testdata/project and compares
+// the output with testdata/golden/<name>.golden.
+//
+// Regenerate the golden files after an intended change of the output:
+//
+//	go test -run TestHandle -update
+func TestHandle(t *testing.T) {
+	tests := []struct {
+		name   string
+		file   string
+		method string
+		flags  Flags
+		// wantErr is a substring of the expected error; the output is not
+		// compared when it is set
+		wantErr string
+	}{
+		// call detection
+		{name: "builder_methods_are_not_db_calls", file: "builder/builder.go", method: "Load"},
+		{name: "separate_args", file: "builder/builder.go", method: "Args"},
+
+		// signatures
+		{name: "grouped_named_results", file: "signature/signature.go", method: "Count"},
+		{name: "unnamed_params", file: "signature/signature.go", method: "Unnamed"},
+		{name: "closures_on_same_level", file: "signature/signature.go", method: "Grouped"},
+		{name: "underscore_in_name", file: "signature/signature.go", method: "Sync_all"},
+
+		// several db calls
+		{name: "all_calls_printed", file: "multi/multi.go", method: "Sync"},
+		{
+			name: "concrete_db_stops_after_first", file: "multi/multi.go", method: "Raw",
+			flags: Flags{QueriesFile: "multi/showsql.yaml"},
+		},
+
+		// stubs and fields
+		{name: "interface_args", file: "argstubs/argstubs.go", method: "Archive"},
+		{name: "not_stubbable_interface_arg", file: "argstubs/argstubs.go", method: "WithTB"},
+		{name: "receiver_fields", file: "fields/fields.go", method: "Archive"},
+		{name: "stub_bool_is_false", file: "cache/cache.go", method: "Load"},
+
+		// paths and method names
+		{name: "dot_slash_path", file: "./builder/builder.go", method: "Args"},
+		{name: "file_in_module_root", file: "store.go", method: "Drop"},
+		{name: "type_and_method", file: "ambiguous/ambiguous.go", method: "order_repo.Save"},
+
+		// populating flags
+		{
+			name: "zero_values_flags", file: "builder/builder.go", method: "Args",
+			flags: Flags{AllIntsZero: true, AllStrsEmpty: true},
+		},
+
+		// errors
+		{
+			name: "ambiguous_method", file: "ambiguous/ambiguous.go", method: "Save",
+			wantErr: "method Save is declared on several types: order_repo, user_repo; use -m=order_repo.Save",
+		},
+		{name: "generic_receiver", file: "multi/multi.go", method: "Run", wantErr: "methods of generic types are not supported"},
+		{name: "plain_function", file: "multi/multi.go", method: "deleteAll", wantErr: "there is no deleteAll method"},
+		{name: "unknown_method", file: "builder/builder.go", method: "Nope", wantErr: "there is no Nope method"},
+		{name: "not_go_file", file: "go.mod", method: "Load", wantErr: "this is not .go file"},
+		{
+			name: "missing_config", file: "builder/builder.go", method: "Args",
+			flags: Flags{QueriesFile: "nope.yaml"}, wantErr: "open nope.yaml",
+		},
+		{
+			name: "bad_config", file: "builder/builder.go", method: "Args",
+			flags: Flags{QueriesFile: "bad.yaml"}, wantErr: "yaml.Unmarshal bad.yaml",
+		},
+	}
+
+	goldenDir, err := filepath.Abs(filepath.Join("testdata", "golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Handle works with paths relative to the module root
+	t.Chdir(filepath.Join("testdata", "project"))
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+
+			flags := tt.flags
+			if flags.ElemsCount == 0 {
+				flags.ElemsCount = 1
+			}
+			flags.Stdout = &stdout
+			flags.Stderr = &stderr
+
+			err := Handle(tt.file, tt.method, flags)
+
+			if _, statErr := os.Stat("cmd"); statErr == nil {
+				t.Errorf("cmd directory is left after the run")
+			}
+
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("Handle: %v\nstderr:\n%s", err, stderr.String())
+			}
+
+			if stderr.Len() > 0 {
+				t.Errorf("unexpected stderr:\n%s", stderr.String())
+			}
+
+			golden := filepath.Join(goldenDir, tt.name+".golden")
+			if *update {
+				if err := os.WriteFile(golden, stdout.Bytes(), 0o644); err != nil {
+					t.Fatal(err)
+				}
+
+				return
+			}
+
+			want, err := os.ReadFile(golden)
+			if err != nil {
+				t.Fatalf("read golden file (run with -update to create it): %v", err)
+			}
+
+			if got := stdout.String(); got != string(want) {
+				t.Errorf("output mismatch\n--- got:\n%s\n--- want:\n%s", got, want)
+			}
+		})
+	}
+}

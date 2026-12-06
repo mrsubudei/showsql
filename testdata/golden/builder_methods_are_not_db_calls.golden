@@ -1,0 +1,22 @@
+
+sql:  
+SELECT id, name, email 
+FROM a 
+WHERE id = $1 
+
+args:  [7]
+
+
+sql:  
+SELECT id, name, email 
+FROM b 
+
+args:  []
+
+
+sql:  
+SELECT id, name, email 
+FROM c 
+
+args:  []
+

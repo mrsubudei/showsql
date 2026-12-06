@@ -1,0 +1,8 @@
+
+sql:  
+DELETE 
+FROM a 
+WHERE id = ? AND name = ? 
+
+args:  [7 str1]
+

@@ -1,0 +1,8 @@
+
+sql:  
+SELECT * 
+FROM t 
+WHERE id = ? 
+
+args:  [7]
+
