@@ -78,8 +78,25 @@ func Handle(
 		generateData.HasReceiver = stubPlan.HasReceiver
 
 		for line, callData := range callDataMap {
-			callData.CheckStub = stubPlan.ValueCalls[fmt.Sprintf("%d:%s", line, callData.RecvExpr)]
+			ci, ok := stubPlan.Calls[fmt.Sprintf("%d:%s", line, callData.RecvExpr)]
+			if !ok {
+				continue // no type information: keep the call
+			}
+
+			// squirrel builder methods (psql.Select("a", "b", "c")) and calls
+			// without a query argument (cache.Get(ctx, key, &dst)) are not db calls
+			if ci.Squirrel || !ci.IsQueryArg(callData.SqlArgIdx, callData.IsSqlizer) {
+				delete(callDataMap, line)
+
+				continue
+			}
+
+			callData.CheckStub = ci.ValueRecv
 			callDataMap[line] = callData
+		}
+
+		if len(callDataMap) == 0 {
+			return errors.New("there is no database calls in this file")
 		}
 	}
 

@@ -24,9 +24,9 @@ type StubPlan struct {
 	// HasReceiver reports that the stubs file defines showsqlReceiver(),
 	// which returns the receiver with populated fields.
 	HasReceiver bool
-	// ValueCalls holds "line:receiver" of method calls in fileName made on
-	// values (not on packages), e.g. "42:r.db".
-	ValueCalls map[string]bool
+	// Calls holds type information about calls in fileName made through a
+	// selector, keyed by "line:receiver", e.g. "42:r.db".
+	Calls map[string]CallInfo
 	// File is the content of the generated stubs file (package main).
 	File []byte
 }
@@ -89,8 +89,8 @@ func BuildStubs(srcDir, fileName, structName, methodName string) (*StubPlan, err
 
 	sig := fn.Type().(*types.Signature)
 	plan := &StubPlan{
-		ArgExprs:   make([]string, sig.Params().Len()),
-		ValueCalls: valueCalls(pkg, fileName),
+		ArgExprs: make([]string, sig.Params().Len()),
+		Calls:    collectCalls(pkg, fileName),
 	}
 
 	for i := 0; i < sig.Params().Len(); i++ {
@@ -700,15 +700,47 @@ func detectPlaceholder(files []string) string {
 	return ""
 }
 
-// valueCalls returns "line:receiver" keys of method calls in fileName whose
-// receiver expression is a value.
-func valueCalls(pkg *packages.Package, fileName string) map[string]bool {
-	result := map[string]bool{}
+// CallInfo is type information about a call like x.Method(args).
+type CallInfo struct {
+	// ValueRecv means x is a value, not a package name
+	ValueRecv bool
+	// Squirrel means Method is declared in the squirrel package (a builder
+	// method like Select, not a database call)
+	Squirrel bool
+	// Args are the types of the arguments (nil when unknown)
+	Args []types.Type
+}
+
+// IsQueryArg reports whether argument idx can be a query: a string, or a
+// value with a ToSql method when sqlizer is true. Unknown types are accepted.
+func (c CallInfo) IsQueryArg(idx int, sqlizer bool) bool {
+	if idx >= len(c.Args) || c.Args[idx] == nil {
+		return true
+	}
+
+	t := c.Args[idx]
+	if sqlizer {
+		obj, _, _ := types.LookupFieldOrMethod(t, true, nil, "ToSql")
+		_, ok := obj.(*types.Func)
+
+		return ok
+	}
+
+	basic, ok := t.Underlying().(*types.Basic)
+
+	return ok && basic.Info()&types.IsString != 0
+}
+
+// collectCalls returns type information about selector calls in fileName.
+func collectCalls(pkg *packages.Package, fileName string) map[string]CallInfo {
+	result := map[string]CallInfo{}
 
 	absFile, err := filepath.Abs(fileName)
 	if err != nil || pkg.TypesInfo == nil {
 		return result
 	}
+
+	info := pkg.TypesInfo
 
 	for _, f := range pkg.Syntax {
 		if pkg.Fset.Position(f.Pos()).Filename != absFile {
@@ -726,10 +758,27 @@ func valueCalls(pkg *packages.Package, fileName string) map[string]bool {
 				return true
 			}
 
-			if tv, ok := pkg.TypesInfo.Types[sel.X]; ok && tv.IsValue() {
-				key := fmt.Sprintf("%d:%s", pkg.Fset.Position(call.Pos()).Line, exprSource(sel.X, pkg.Fset))
-				result[key] = true
+			var ci CallInfo
+
+			if tv, ok := info.Types[sel.X]; ok && tv.IsValue() {
+				ci.ValueRecv = true
 			}
+
+			var obj types.Object
+			if selection, ok := info.Selections[sel]; ok {
+				obj = selection.Obj()
+			} else {
+				obj = info.Uses[sel.Sel] // package-level function
+			}
+
+			ci.Squirrel = obj != nil && obj.Pkg() != nil && obj.Pkg().Path() == squirrelPath
+
+			for _, arg := range call.Args {
+				ci.Args = append(ci.Args, info.TypeOf(arg))
+			}
+
+			key := fmt.Sprintf("%d:%s", pkg.Fset.Position(call.Pos()).Line, exprSource(sel.X, pkg.Fset))
+			result[key] = ci
 
 			return true
 		})

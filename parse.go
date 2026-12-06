@@ -224,6 +224,8 @@ type CallData struct {
 	SqlArgsVarName   string
 	// RecvExpr is the expression the db method is called on, e.g. r.db
 	RecvExpr string
+	// SqlArgIdx is the index of the query (or Sqlizer) argument
+	SqlArgIdx int
 	// CheckStub means RecvExpr is a value, so at runtime the early return is
 	// skipped when it is a generated stub
 	CheckStub bool
@@ -274,12 +276,14 @@ func GetCallData(
 
 				if baseIdent != "" && baseIdent != squirrelImport {
 					isSqlizer := false
+					sqlArgIdx := 0
 					sqlizerVarName := ""
 					sqlVarName := ""
 					sqlArgsVarName := ""
 
 					switch {
 					case caseFunc("Exec", fun.Sel.Name):
+						sqlArgIdx = 1
 						if name, ok := getArgumentName(expr, 1, fset); ok {
 							sqlVarName = name
 						}
@@ -287,6 +291,7 @@ func GetCallData(
 							sqlArgsVarName = strings.TrimRight(name, ".")
 						}
 					case caseFunc("Get", fun.Sel.Name):
+						sqlArgIdx = 2
 						if name, ok := getArgumentName(expr, 2, fset); ok {
 							sqlVarName = name
 						}
@@ -295,11 +300,13 @@ func GetCallData(
 						}
 					case caseFunc("Execx", fun.Sel.Name):
 						isSqlizer = true
+						sqlArgIdx = 1
 						if name, ok := getArgumentName(expr, 1, fset); ok {
 							sqlizerVarName = name
 						}
 					case caseFunc("Getx", fun.Sel.Name):
 						isSqlizer = true
+						sqlArgIdx = 2
 						if name, ok := getArgumentName(expr, 2, fset); ok {
 							sqlizerVarName = name
 						}
@@ -325,6 +332,7 @@ func GetCallData(
 
 					result[position.Line] = CallData{
 						RecvExpr:         exprSource(fun.X, fset),
+						SqlArgIdx:        sqlArgIdx,
 						ParentMethodName: currentFunc,
 						IsSqlizer:        isSqlizer,
 						SqlizerVarName:   sqlizerVarName,
