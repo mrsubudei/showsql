@@ -72,7 +72,19 @@ func Handle(
 		StructName:     signatureData.StructName,
 		CallMethodName: callMethodName,
 		Arguments:      signatureData.Arguments,
+		ArgExprs:       make([]string, len(signatureData.Arguments)),
 		Imports:        allImports,
+	}
+
+	stubPlan, err := BuildStubs(srcDir, signatureData.StructName, callMethodName)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "showsql: interface stubs are disabled: %v\n", err)
+	} else if len(stubPlan.ArgExprs) == len(generateData.Arguments) {
+		generateData.ArgExprs = stubPlan.ArgExprs
+
+		if err := os.WriteFile(destDir+"/showsql_stubs.go", stubPlan.File, 0644); err != nil {
+			return errors.Wrap(err, "os.WriteFile")
+		}
 	}
 
 	if err := GeneratePopulatingFile(flags, destDir+"/showsql_populate.go"); err != nil {

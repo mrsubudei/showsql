@@ -21,7 +21,10 @@ func main(){
 	impl := {{.StructName}}{}
 
 	{{- range $i, $argType := .Arguments }}
-		{{- if eq $argType "context.Context" }}
+		{{- $expr := index $.ArgExprs $i }}
+		{{- if ne $expr "" }}
+			arg{{$i}} := {{$expr}}
+		{{- else if eq $argType "context.Context" }}
 			arg{{$i}} := context.Background()
 		{{- else }}
     		var tmp{{$i}} {{$argType}}
@@ -42,6 +45,7 @@ type GenerateData struct {
 	StructName     string
 	CallMethodName string
 	Arguments      []string
+	ArgExprs       []string
 	Imports        []string
 }
 
