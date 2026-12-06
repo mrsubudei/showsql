@@ -81,6 +81,7 @@ func Handle(
 		fmt.Fprintf(os.Stderr, "showsql: interface stubs are disabled: %v\n", err)
 	} else if len(stubPlan.ArgExprs) == len(generateData.Arguments) {
 		generateData.ArgExprs = stubPlan.ArgExprs
+		generateData.HasReceiver = stubPlan.HasReceiver
 
 		if err := os.WriteFile(destDir+"/showsql_stubs.go", stubPlan.File, 0644); err != nil {
 			return errors.Wrap(err, "os.WriteFile")

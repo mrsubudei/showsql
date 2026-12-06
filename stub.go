@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"go/format"
 	"go/types"
+	"os"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -17,6 +19,9 @@ type StubPlan struct {
 	// ArgExprs holds a Go expression for each method argument; an empty
 	// string means "use the default populating logic".
 	ArgExprs []string
+	// HasReceiver reports that the stubs file defines showsqlReceiver(),
+	// which returns the receiver with populated fields.
+	HasReceiver bool
 	// File is the content of the generated stubs file (package main).
 	File []byte
 }
@@ -32,7 +37,7 @@ func BuildStubs(srcDir, structName, methodName string) (*StubPlan, error) {
 	}
 
 	cfg := &packages.Config{
-		Mode: packages.NeedName | packages.NeedTypes | packages.NeedImports | packages.NeedModule,
+		Mode: packages.NeedName | packages.NeedTypes | packages.NeedImports | packages.NeedModule | packages.NeedFiles,
 		Dir:  srcDir,
 	}
 
@@ -67,11 +72,13 @@ func BuildStubs(srcDir, structName, methodName string) (*StubPlan, error) {
 	}
 
 	g := &stubGen{
-		target:   pkg.Types,
-		importer: modulePath + "/cmd/showsql_tmp",
-		imports:  map[string]string{},
-		names:    map[string]bool{},
-		stubs:    map[string]*stubType{},
+		target:      pkg.Types,
+		modulePath:  modulePath,
+		placeholder: detectPlaceholder(pkg.GoFiles),
+		importer:    modulePath + "/cmd/showsql_tmp",
+		imports:     map[string]string{},
+		names:       map[string]bool{},
+		stubs:       map[string]*stubType{},
 	}
 
 	sig := fn.Type().(*types.Signature)
@@ -92,6 +99,11 @@ func BuildStubs(srcDir, structName, methodName string) (*StubPlan, error) {
 		}
 	}
 
+	if expr, ok := g.receiverExpr(obj.Type()); ok {
+		g.extra = fmt.Sprintf("func showsqlReceiver() %s {\n\treturn %s\n}\n\n", g.typeStr(obj.Type()), expr)
+		plan.HasReceiver = true
+	}
+
 	file, err := g.render()
 	if err != nil {
 		return nil, errors.Wrap(err, "render")
@@ -109,12 +121,15 @@ type stubType struct {
 }
 
 type stubGen struct {
-	target   *types.Package
-	importer string
-	imports  map[string]string // path -> alias
-	names    map[string]bool   // used aliases
-	stubs    map[string]*stubType
-	order    []*stubType
+	target      *types.Package
+	modulePath  string
+	placeholder string // squirrel placeholder format used in the package, e.g. Dollar
+	extra       string // additional generated code (receiver constructor)
+	importer    string
+	imports     map[string]string // path -> alias
+	names       map[string]bool   // used aliases
+	stubs       map[string]*stubType
+	order       []*stubType
 }
 
 // stubFor returns the name of the stub type implementing t, generating it
@@ -188,6 +203,7 @@ func (g *stubGen) render() ([]byte, error) {
 	}
 
 	out.WriteString(stubHelpers)
+	out.WriteString(g.extra)
 	out.Write(body.Bytes())
 
 	formatted, err := format.Source(out.Bytes())
@@ -218,6 +234,26 @@ func showsqlFill[T any]() (result T) {
 
 func (g *stubGen) renderMethod(w *bytes.Buffer, stubName string, m *types.Func) {
 	sig := m.Type().(*types.Signature)
+
+	fmt.Fprintf(w, "func (s *%s) %s%s {\n", stubName, m.Name(), g.signatureStr(sig))
+	g.renderBody(w, sig)
+	w.WriteString("}\n\n")
+}
+
+// funcLiteral returns a function literal of signature sig, which calls its
+// callbacks and returns safe values (like stub methods).
+func (g *stubGen) funcLiteral(sig *types.Signature) string {
+	var w bytes.Buffer
+
+	fmt.Fprintf(&w, "func%s {\n", g.signatureStr(sig))
+	g.renderBody(&w, sig)
+	w.WriteString("}")
+
+	return w.String()
+}
+
+// signatureStr returns "(p0 T0, p1 ...T1) (R0, R1)".
+func (g *stubGen) signatureStr(sig *types.Signature) string {
 	params := sig.Params()
 
 	paramStrs := make([]string, params.Len())
@@ -245,7 +281,11 @@ func (g *stubGen) renderMethod(w *bytes.Buffer, stubName string, m *types.Func) 
 		resStr = " (" + strings.Join(resultStrs, ", ") + ")"
 	}
 
-	fmt.Fprintf(w, "func (s *%s) %s(%s)%s {\n", stubName, m.Name(), strings.Join(paramStrs, ", "), resStr)
+	return "(" + strings.Join(paramStrs, ", ") + ")" + resStr
+}
+
+func (g *stubGen) renderBody(w *bytes.Buffer, sig *types.Signature) {
+	params := sig.Params()
 
 	// call callbacks so that code inside closures (transactions etc.) runs
 	for i := 0; i < params.Len(); i++ {
@@ -266,6 +306,7 @@ func (g *stubGen) renderMethod(w *bytes.Buffer, stubName string, m *types.Func) 
 		fmt.Fprintf(w, "\tif p%d != nil {\n\t\tp%d(%s)\n\t}\n", i, i, strings.Join(args, ", "))
 	}
 
+	results := sig.Results()
 	if results.Len() > 0 {
 		vals := make([]string, results.Len())
 		for i := 0; i < results.Len(); i++ {
@@ -274,8 +315,6 @@ func (g *stubGen) renderMethod(w *bytes.Buffer, stubName string, m *types.Func) 
 
 		fmt.Fprintf(w, "\treturn %s\n", strings.Join(vals, ", "))
 	}
-
-	w.WriteString("}\n\n")
 }
 
 func (g *stubGen) callArgs(sig *types.Signature) ([]string, bool) {
@@ -480,4 +519,159 @@ func isNonEmptyInterface(t types.Type) bool {
 	iface, ok := t.Underlying().(*types.Interface)
 
 	return ok && iface.NumMethods() > 0
+}
+
+const maxStructDepth = 5
+
+// receiverExpr returns a composite literal of the receiver type with stubbed
+// interface fields, function fields, filled scalar fields and recursively
+// populated structs of the current module.
+func (g *stubGen) receiverExpr(t types.Type) (string, bool) {
+	named, ok := t.(*types.Named)
+	if !ok || named.TypeParams().Len() > 0 {
+		return "", false // generic receivers are not supported
+	}
+
+	st, ok := named.Underlying().(*types.Struct)
+	if !ok {
+		return "", false
+	}
+
+	return g.structLiteral(named, st, map[string]int{}, 0), true
+}
+
+// maxSameType limits how many times one struct type may repeat in the chain
+// of nested literals (self-referencing types like linked lists).
+const maxSameType = 2
+
+func (g *stubGen) structLiteral(t types.Type, st *types.Struct, visiting map[string]int, depth int) string {
+	key := types.TypeString(t, nil)
+	visiting[key]++
+	defer func() { visiting[key]-- }()
+
+	var fields []string
+	for i := 0; i < st.NumFields(); i++ {
+		f := st.Field(i)
+		if !f.Exported() && f.Pkg() != g.target {
+			continue // cannot set unexported fields of another package
+		}
+
+		if !g.nameable(f.Type(), map[types.Type]bool{}) {
+			continue
+		}
+
+		if expr, ok := g.fieldExpr(f.Type(), visiting, depth); ok {
+			fields = append(fields, fmt.Sprintf("%s: %s,", f.Name(), expr))
+		}
+	}
+
+	if len(fields) == 0 {
+		return g.typeStr(t) + "{}"
+	}
+
+	return g.typeStr(t) + "{\n" + strings.Join(fields, "\n") + "\n}"
+}
+
+// fieldExpr returns an expression for a struct field of type t; false means
+// the field keeps its zero value.
+func (g *stubGen) fieldExpr(t types.Type, visiting map[string]int, depth int) (string, bool) {
+	switch {
+	case isSquirrelBuilder(t):
+		sq := g.imp(squirrelPath, "squirrel")
+		if g.placeholder != "" {
+			return fmt.Sprintf("%s.StatementBuilder.PlaceholderFormat(%s.%s)", sq, sq, g.placeholder), true
+		}
+
+		return sq + ".StatementBuilder", true
+	case isError(t):
+		return "", false
+	case isContext(t):
+		return g.valueExpr(t), true
+	case isNonEmptyInterface(t):
+		name, ok := g.stubFor(t)
+		if !ok {
+			return "", false
+		}
+
+		return "&" + name + "{}", true
+	}
+
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		return g.valueExpr(t), true
+	case *types.Signature:
+		return g.funcLiteral(u), true
+	case *types.Struct:
+		if g.canExpand(t, visiting, depth) {
+			return g.structLiteral(t, u, visiting, depth+1), true
+		}
+	case *types.Pointer:
+		elem := u.Elem()
+		st, ok := elem.Underlying().(*types.Struct)
+		if ok && g.canExpand(elem, visiting, depth) {
+			return "&" + g.structLiteral(elem, st, visiting, depth+1), true
+		}
+	}
+
+	// third-party structs and pointers (*sql.DB, *zap.Logger...), slices,
+	// maps and channels keep zero values: a zero value of a foreign type is
+	// not safer than nil
+	return "", false
+}
+
+// canExpand reports whether a struct type t should be populated recursively:
+// anonymous structs and named structs of the current module.
+func (g *stubGen) canExpand(t types.Type, visiting map[string]int, depth int) bool {
+	if depth >= maxStructDepth || visiting[types.TypeString(t, nil)] >= maxSameType {
+		return false
+	}
+
+	if _, anonymous := types.Unalias(t).(*types.Struct); anonymous {
+		return true
+	}
+
+	return g.isModuleType(t)
+}
+
+// isModuleType reports whether t is a named type declared in the current module.
+func (g *stubGen) isModuleType(t types.Type) bool {
+	named, ok := types.Unalias(t).(*types.Named)
+	if !ok || named.Obj().Pkg() == nil || named.TypeParams().Len() > 0 {
+		return false
+	}
+
+	path := named.Obj().Pkg().Path()
+
+	return named.Obj().Pkg() == g.target ||
+		(g.modulePath != "" && (path == g.modulePath || strings.HasPrefix(path, g.modulePath+"/")))
+}
+
+const squirrelPath = "github.com/Masterminds/squirrel"
+
+func isSquirrelBuilder(t types.Type) bool {
+	named, ok := types.Unalias(t).(*types.Named)
+	if !ok || named.Obj().Pkg() == nil {
+		return false
+	}
+
+	return named.Obj().Pkg().Path() == squirrelPath && named.Obj().Name() == "StatementBuilderType"
+}
+
+var placeholderRe = regexp.MustCompile(`PlaceholderFormat\(\s*(?:\w+\.)?(Dollar|Question|Colon|AtP)\s*\)`)
+
+// detectPlaceholder finds the squirrel placeholder format used in the package
+// (usually set in a constructor, which showsql does not call).
+func detectPlaceholder(files []string) string {
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+
+		if m := placeholderRe.FindSubmatch(data); m != nil {
+			return string(m[1])
+		}
+	}
+
+	return ""
 }

@@ -18,7 +18,11 @@ import (
 )
 
 func main(){
+	{{- if .HasReceiver }}
+	impl := showsqlReceiver()
+	{{- else }}
 	impl := {{.StructName}}{}
+	{{- end }}
 
 	{{- range $i, $argType := .Arguments }}
 		{{- $expr := index $.ArgExprs $i }}
@@ -46,6 +50,7 @@ type GenerateData struct {
 	CallMethodName string
 	Arguments      []string
 	ArgExprs       []string
+	HasReceiver    bool
 	Imports        []string
 }
 

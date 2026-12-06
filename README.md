@@ -26,11 +26,18 @@ showsql -p=internal/repo/users/store.go -m=GetByID [OPTION]...
 ```
 
 # How it works
-The utility copies the files containing the queries into a temporary directory, `cmd/showsql_tmp`, generates a `main.go` entry point, runs it, and then deletes the temporary directory. To keep the temporary directory, run with the `-k` flag.
+The utility copies the files containing the queries into a temporary directory, `cmd/showsql_tmp`, generates a `main.go` entry point and a `showsql_stubs.go` file with interface stubs, runs it, and then deletes the temporary directory. To keep the temporary directory, run with the `-k` flag.
 _______________________________________________________________________________________________
 Only methods are supported; plain functions are not processed.
 _______________________________________________________________________________________________
-The fields of the repository struct are not populated, so if the code calls a method on a struct field (for example, s.someField.SomeMethod) before the database call, the utility will panic due to a nil dereference.
+The fields of the repository struct are populated before the method is called, so the code can call methods on them (for example, `s.someField.SomeMethod`) before the database call:
+- interface fields (declared in your project, in the standard library or in a third-party library) get generated stubs, see below;
+- function fields get functions that call their callback arguments and return populated values;
+- structs and pointers to structs declared in your module, and anonymous structs, are populated recursively (up to 5 levels deep);
+- string, numeric, boolean and `time.Duration` fields are populated like method arguments;
+- `squirrel.StatementBuilderType` fields get `squirrel.StatementBuilder` with the placeholder format found in the package sources (for example, `PlaceholderFormat(sq.Dollar)` in a constructor); if none is found, the default `?` placeholder is used.
+
+Pointers to third-party structs (`*sql.DB`, `*zap.Logger`, `*pgxpool.Pool` and so on), unexported fields of structs from other packages, slices, maps and channels keep zero values, so calling methods on them before the database call still panics. Constructors are not called.
 _______________________________________________________________________________________________
 
 By default, the utility looks for the following database calls: `Get`, `Getx`, `Select`, `Selectx`, `Exec`, `Execx`, `Query`, `Queryx`, `QueryRow`, `QueryxRow`, and inserts early `return` statements at those points, since no database connection is initialized. If your code uses other method names, you can list them in the `showsql.yaml` config file. By default, the file is expected at `scripts/showsql.yaml`. You can specify a different path with the `-f={path to file}` flag.
@@ -58,7 +65,7 @@ The `get` group is for methods with the arguments `(ctx context.Context, dest in
 The `execx` group is for methods with the arguments `(ctx context.Context, sq Sqlizer)`
 The `getx` group is for methods with the arguments `(ctx context.Context, dest interface{}, sqlizer Sqlizer)`
 _______________________________________________________________________________________________
-If a method contains two or more database calls, only the first query will be printed.
+If a method contains two or more database calls, only the first query will be printed: an early `return` is inserted before the first call, so the following calls are not executed.
 _______________________________________________________________________________________________
 
 Before the method containing the query is called, all input arguments are filled with values. Composite types, including structs, are also filled recursively down to primitive types. Strings are filled with `str1`, `str2`, `str3`, and so on; numbers with prime numbers starting from 7, 11, 13, and so on; booleans are always `true`; time.Time values start at `2025-01-01` and increase by 1 day each. To leave default (zero) values instead, use these flags: `-i` sets all numbers to 0, `-s` sets all strings to empty, `-b` sets all booleans to `false`, `-t` sets all time.Time values to `0001-01-01`.
@@ -66,7 +73,13 @@ Before the method containing the query is called, all input arguments are filled
 By default, slices, arrays, and maps are filled with only one element. To increase the number of elements, use the `-n={number}` flag (maximum 10).
 _______________________________________________________________________________________________
 
-If an interface other than `context.Context` is passed as a method argument, that argument is not filled and `nil` is passed instead.
+`context.Context` arguments are filled with `context.Background()`.
+
+For other interface arguments (and interface fields of the repository struct), stubs are generated: the utility loads the package with full type information, finds the interface wherever it is declared (your project, the standard library or a third-party library), and generates a type implementing every interface method. Stub methods:
+- return `nil` for `error`, `context.Background()` for `context.Context`, a stub for other interfaces (so `tx, _ := tm.Begin(ctx); tx.Commit(ctx)` works), and populated values for everything else;
+- call their function arguments, so code inside callbacks is executed, for example a query built inside a transaction wrapper `tm.WithTx(ctx, func(ctx context.Context, tx Tx) error {...})`.
+
+An interface cannot be stubbed if it has unexported methods from another package (for example, `testing.TB`) or uses types that cannot be imported (internal packages of other modules). In this case `nil` is passed.
 
 # Options
 -v, version
