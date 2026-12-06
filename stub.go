@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/format"
 	"go/types"
 	"os"
@@ -720,6 +721,18 @@ type CallInfo struct {
 	Squirrel bool
 	// Args are the types of the arguments (nil when unknown)
 	Args []types.Type
+	// AutoIdx is the index of the query argument found by its type, -1 when
+	// the call does not look like a database call; AutoSqlizer means it is a
+	// Sqlizer, not a string
+	AutoIdx     int
+	AutoSqlizer bool
+	// AutoArgsIdx is the index of the query arguments for a string query: the
+	// variable assigned from the same ToSql() call (sql, args, err :=
+	// q.ToSql()), wherever it is; -1 when there is no such argument
+	AutoArgsIdx int
+	// SQLConstIdx is the index of the first constant string argument that
+	// looks like SQL ("UPDATE users ..."), -1 when there is none
+	SQLConstIdx int
 }
 
 // IsQueryArg reports whether argument idx can be a query: a string, or a
@@ -731,10 +744,7 @@ func (c CallInfo) IsQueryArg(idx int, sqlizer bool) bool {
 
 	t := c.Args[idx]
 	if sqlizer {
-		obj, _, _ := types.LookupFieldOrMethod(t, true, nil, "ToSql")
-		_, ok := obj.(*types.Func)
-
-		return ok
+		return hasToSQL(t)
 	}
 
 	basic, ok := t.Underlying().(*types.Basic)
@@ -753,10 +763,17 @@ func collectCalls(pkg *packages.Package, fileName string) map[string]CallInfo {
 
 	info := pkg.TypesInfo
 
+	modulePath := ""
+	if pkg.Module != nil {
+		modulePath = pkg.Module.Path
+	}
+
 	for _, f := range pkg.Syntax {
 		if pkg.Fset.Position(f.Pos()).Filename != absFile {
 			continue
 		}
+
+		toSQLVars := toSQLVariables(f, info)
 
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
@@ -788,6 +805,9 @@ func collectCalls(pkg *packages.Package, fileName string) map[string]CallInfo {
 				ci.Args = append(ci.Args, info.TypeOf(arg))
 			}
 
+			ci.AutoIdx, ci.AutoSqlizer, ci.AutoArgsIdx = autoQueryArg(call, obj, pkg.Types, modulePath, info, toSQLVars)
+			ci.SQLConstIdx = sqlConstArg(call, info)
+
 			key := fmt.Sprintf("%d:%s", pkg.Fset.Position(call.Pos()).Line, exprSource(sel.X, pkg.Fset))
 			result[key] = ci
 
@@ -796,4 +816,204 @@ func collectCalls(pkg *packages.Package, fileName string) map[string]CallInfo {
 	}
 
 	return result
+}
+
+// autoQueryArg finds the query argument of a database call by its type,
+// whatever the method is called:
+//   - a Sqlizer (a value with a ToSql method, e.g. a squirrel builder), or
+//   - a string variable assigned from ToSql(): sql, args, err := q.ToSql().
+//
+// To skip helpers, loggers and the like, the called function must return an
+// error as its last result and must not be declared in squirrel, in the
+// standard library (except database/sql) or in the package itself (its code
+// is executed and analyzed anyway; interface methods are allowed).
+func autoQueryArg(
+	call *ast.CallExpr,
+	callee types.Object,
+	target *types.Package,
+	modulePath string,
+	info *types.Info,
+	toSQLVars map[types.Object]types.Object,
+) (queryIdx int, sqlizer bool, argsIdx int) {
+	sig, ok := info.TypeOf(call.Fun).(*types.Signature)
+	if !ok || sig.Results().Len() == 0 || !isError(sig.Results().At(sig.Results().Len()-1).Type()) {
+		return -1, false, -1
+	}
+
+	if callee != nil && callee.Pkg() != nil {
+		path := callee.Pkg().Path()
+
+		switch {
+		case path == squirrelPath:
+			return -1, false, -1
+		case callee.Pkg() == target && !isInterfaceMethod(callee):
+			// a function or method with a body (a wrapper): it is executed
+			// and the database call inside it is detected; methods of
+			// interfaces declared in the package (type DB interface) are
+			// database calls
+			return -1, false, -1
+		case isStdPackage(path, modulePath) && path != "database/sql":
+			return -1, false, -1
+		}
+	}
+
+	argObject := func(arg ast.Expr) types.Object {
+		if ident, ok := ast.Unparen(arg).(*ast.Ident); ok {
+			return info.ObjectOf(ident)
+		}
+
+		return nil
+	}
+
+	for i, arg := range call.Args {
+		if t := info.TypeOf(arg); t != nil && hasToSQL(t) {
+			return i, true, -1
+		}
+	}
+
+	for i, arg := range call.Args {
+		obj := argObject(arg)
+		if obj == nil {
+			continue
+		}
+
+		argsObj, ok := toSQLVars[obj]
+		if !ok {
+			continue
+		}
+
+		argsIdx := -1
+		for j, other := range call.Args {
+			if argsObj != nil && argObject(other) == argsObj {
+				argsIdx = j
+
+				break
+			}
+		}
+
+		return i, false, argsIdx
+	}
+
+	return -1, false, -1
+}
+
+// sqlConstArg returns the index of the first constant string argument that
+// looks like SQL, -1 when there is none.
+func sqlConstArg(call *ast.CallExpr, info *types.Info) int {
+	for i, arg := range call.Args {
+		tv, ok := info.Types[arg]
+		if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
+			continue
+		}
+
+		if looksLikeSQL(constant.StringVal(tv.Value)) {
+			return i
+		}
+	}
+
+	return -1
+}
+
+var sqlStatementRe = regexp.MustCompile(
+	`(?i)^\s*(select|insert|update|delete|with|merge|upsert|replace|call|truncate|create|alter|drop|values|show|explain)\b`)
+
+// looksLikeSQL reports whether s starts with an SQL statement keyword.
+func looksLikeSQL(s string) bool {
+	return sqlStatementRe.MatchString(s)
+}
+
+// isInterfaceMethod reports whether obj is a method of an interface.
+func isInterfaceMethod(obj types.Object) bool {
+	fn, ok := obj.(*types.Func)
+	if !ok {
+		return false
+	}
+
+	recv := fn.Signature().Recv()
+
+	return recv != nil && types.IsInterface(recv.Type())
+}
+
+// toSQLVariables returns the variables assigned from the first result of a
+// ToSql() call in the file, mapped to the variable of the second result (the
+// query arguments), nil when it is not assigned (sql, _, err := q.ToSql()).
+func toSQLVariables(f *ast.File, info *types.Info) map[types.Object]types.Object {
+	result := map[types.Object]types.Object{}
+
+	object := func(expr ast.Expr) types.Object {
+		if ident, ok := expr.(*ast.Ident); ok {
+			return info.ObjectOf(ident) // nil for _
+		}
+
+		return nil
+	}
+
+	add := func(lhs []ast.Expr, rhs []ast.Expr) {
+		if len(lhs) == 0 || len(rhs) != 1 || !isToSQLCall(rhs[0]) {
+			return
+		}
+
+		sqlObj := object(lhs[0])
+		if sqlObj == nil {
+			return
+		}
+
+		var argsObj types.Object
+		if len(lhs) > 1 {
+			argsObj = object(lhs[1])
+		}
+
+		result[sqlObj] = argsObj
+	}
+
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch s := n.(type) {
+		case *ast.AssignStmt:
+			add(s.Lhs, s.Rhs)
+		case *ast.ValueSpec:
+			lhs := make([]ast.Expr, len(s.Names))
+			for i, name := range s.Names {
+				lhs[i] = name
+			}
+
+			add(lhs, s.Values)
+		}
+
+		return true
+	})
+
+	return result
+}
+
+func isToSQLCall(expr ast.Expr) bool {
+	call, ok := ast.Unparen(expr).(*ast.CallExpr)
+	if !ok || len(call.Args) != 0 {
+		return false
+	}
+
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+
+	return ok && sel.Sel.Name == "ToSql"
+}
+
+// hasToSQL reports whether t has a ToSql method (implements squirrel.Sqlizer).
+func hasToSQL(t types.Type) bool {
+	obj, _, _ := types.LookupFieldOrMethod(t, true, nil, "ToSql")
+	_, ok := obj.(*types.Func)
+
+	return ok
+}
+
+// isStdPackage reports whether path is a standard library package: its first
+// element has no dot (fmt, database/sql), unlike github.com/... Packages of
+// the current module are never standard, even when the module path has no dot
+// (module test, module myapp).
+func isStdPackage(path, modulePath string) bool {
+	if modulePath != "" && (path == modulePath || strings.HasPrefix(path, modulePath+"/")) {
+		return false
+	}
+
+	first, _, _ := strings.Cut(path, "/")
+
+	return !strings.Contains(first, ".")
 }

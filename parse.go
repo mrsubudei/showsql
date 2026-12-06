@@ -208,15 +208,52 @@ type CallData struct {
 	// skipped when it is a generated stub
 	CheckStub bool
 	Pos       int
+
+	// ArgSources is the source code of the call arguments
+	ArgSources []string
+	// HasEllipsis means the last argument is passed as args...
+	HasEllipsis bool
+	// NameIdx is the query argument index by the method name (QueriesMap),
+	// -1 when the name is not known
+	NameIdx     int
+	NameSqlizer bool
 }
 
+// setQuery sets the query (or Sqlizer) argument and the query arguments:
+// argument argsIdx, or everything after the query when argsIdx is -1.
+func (d *CallData) setQuery(idx int, sqlizer bool, argsIdx int) bool {
+	if idx < 0 || idx >= len(d.ArgSources) {
+		return false
+	}
+
+	d.SqlArgIdx, d.IsSqlizer = idx, sqlizer
+	d.SqlizerVarName, d.SqlVarName, d.SqlArgsVarName = "", "", ""
+
+	if sqlizer {
+		d.SqlizerVarName = d.ArgSources[idx]
+	} else {
+		d.SqlVarName = d.ArgSources[idx]
+
+		if argsIdx >= 0 && argsIdx < len(d.ArgSources) {
+			d.SqlArgsVarName = d.ArgSources[argsIdx]
+		} else {
+			d.SqlArgsVarName = argsExpr(d.ArgSources, idx+1, d.HasEllipsis)
+		}
+	}
+
+	return true
+}
+
+// GetCallData returns the candidates for database calls by line: method and
+// package function calls with arguments. Which of them are database calls is
+// decided by ClassifyCalls.
 func GetCallData(
 	node *ast.File,
 	fset *token.FileSet,
 	squirrelImport string,
-) map[int]CallData {
+) map[int][]CallData {
 	var (
-		result = make(map[int]CallData)
+		result = make(map[int][]CallData)
 		funcs  []token.Pos // positions of the enclosing functions
 		stack  []ast.Node
 	)
@@ -248,10 +285,11 @@ func GetCallData(
 				return true
 			}
 
+			// outer calls are visited first, so they go first
 			line := fset.Position(expr.Pos()).Line
 			callData.ParentFunc = funcs[len(funcs)-1]
 			callData.Pos = line
-			result[line] = callData
+			result[line] = append(result[line], callData)
 		}
 
 		return true
@@ -262,7 +300,7 @@ func GetCallData(
 
 func getCallData(expr *ast.CallExpr, fset *token.FileSet, squirrelImport string) (CallData, bool) {
 	fun, ok := expr.Fun.(*ast.SelectorExpr)
-	if !ok {
+	if !ok || len(expr.Args) == 0 {
 		return CallData{}, false
 	}
 
@@ -271,72 +309,100 @@ func getCallData(expr *ast.CallExpr, fset *token.FileSet, squirrelImport string)
 		return CallData{}, false
 	}
 
-	var data CallData
+	data := CallData{
+		RecvExpr:    exprSource(fun.X, fset),
+		HasEllipsis: expr.Ellipsis.IsValid(),
+		NameIdx:     -1,
+	}
+
+	for _, arg := range expr.Args {
+		data.ArgSources = append(data.ArgSources, exprSource(arg, fset))
+	}
 
 	switch {
 	case caseFunc("Exec", fun.Sel.Name):
-		data.SqlArgIdx = 1
+		data.NameIdx = 1
 	case caseFunc("Get", fun.Sel.Name):
-		data.SqlArgIdx = 2
+		data.NameIdx = 2
 	case caseFunc("Execx", fun.Sel.Name):
-		data.SqlArgIdx = 1
-		data.IsSqlizer = true
+		data.NameIdx, data.NameSqlizer = 1, true
 	case caseFunc("Getx", fun.Sel.Name):
-		data.SqlArgIdx = 2
-		data.IsSqlizer = true
-	default:
-		return CallData{}, false
+		data.NameIdx, data.NameSqlizer = 2, true
 	}
 
-	name, ok := getArgumentName(expr, data.SqlArgIdx, fset)
-	if !ok {
-		return CallData{}, false
+	if data.NameIdx >= len(data.ArgSources) {
+		data.NameIdx = -1
 	}
-
-	if data.IsSqlizer {
-		data.SqlizerVarName = name
-	} else {
-		data.SqlVarName = name
-		data.SqlArgsVarName = argsExpr(expr, data.SqlArgIdx+1, fset)
-	}
-
-	data.RecvExpr = exprSource(fun.X, fset)
 
 	return data, true
+}
+
+// ClassifyCalls keeps the database calls among the candidates, at most one
+// per line (the outermost). With type information (plan != nil) a call is
+// detected automatically by its arguments, see CallInfo.AutoIdx; otherwise,
+// and when automatic detection finds nothing, by the method name.
+func ClassifyCalls(candidates map[int][]CallData, plan *StubPlan) map[int]CallData {
+	result := make(map[int]CallData)
+
+	for line, calls := range candidates {
+		for _, cd := range calls {
+			var (
+				ci      CallInfo
+				hasInfo bool
+			)
+
+			if plan != nil {
+				ci, hasInfo = plan.Calls[fmt.Sprintf("%d:%s", line, cd.RecvExpr)]
+			}
+
+			ok := false
+
+			switch {
+			case hasInfo && ci.Squirrel:
+				// builder methods like psql.Select("a", "b", "c")
+			case hasInfo && ci.AutoIdx >= 0:
+				ok = cd.setQuery(ci.AutoIdx, ci.AutoSqlizer, ci.AutoArgsIdx)
+			case cd.NameIdx >= 0:
+				idx := cd.NameIdx
+
+				// a query in a string literal wherever it is: the positions
+				// of the config groups assume ctx as the first argument
+				if hasInfo && !cd.NameSqlizer && ci.SQLConstIdx >= 0 {
+					idx = ci.SQLConstIdx
+				}
+
+				if !hasInfo || ci.IsQueryArg(idx, cd.NameSqlizer) {
+					ok = cd.setQuery(idx, cd.NameSqlizer, -1)
+				}
+			}
+
+			if !ok {
+				continue
+			}
+
+			cd.CheckStub = hasInfo && ci.ValueRecv
+			result[line] = cd
+
+			break
+		}
+	}
+
+	return result
 }
 
 // argsExpr returns an expression with the query arguments starting at index
 // from: "args" for Exec(ctx, q, args...), "[]interface{}{id, name}" for
 // Exec(ctx, q, id, name), "nil" when there are none.
-func argsExpr(call *ast.CallExpr, from int, fset *token.FileSet) string {
-	if from >= len(call.Args) {
+func argsExpr(args []string, from int, hasEllipsis bool) string {
+	if from >= len(args) {
 		return "nil"
 	}
 
-	if call.Ellipsis.IsValid() && from == len(call.Args)-1 {
-		return exprSource(call.Args[from], fset)
+	if hasEllipsis && from == len(args)-1 {
+		return args[from]
 	}
 
-	parts := make([]string, 0, len(call.Args)-from)
-	for _, arg := range call.Args[from:] {
-		parts = append(parts, exprSource(arg, fset))
-	}
-
-	return "[]interface{}{" + strings.Join(parts, ", ") + "}"
-}
-
-func getArgumentName(callExpr *ast.CallExpr, idx int, fset *token.FileSet) (string, bool) {
-	if idx >= len(callExpr.Args) {
-		return "", false
-	}
-
-	var buf bytes.Buffer
-	err := printer.Fprint(&buf, fset, callExpr.Args[idx])
-	if err != nil {
-		return "", false
-	}
-
-	return buf.String(), true
+	return "[]interface{}{" + strings.Join(args[from:], ", ") + "}"
 }
 
 func exprSource(expr ast.Expr, fset *token.FileSet) string {

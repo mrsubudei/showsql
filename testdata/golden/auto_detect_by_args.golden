@@ -1,0 +1,32 @@
+
+sql:  
+SELECT * 
+FROM users 
+WHERE id = ? 
+
+args:  [7]
+
+
+sql:  
+DELETE 
+FROM logs 
+WHERE id < ? 
+
+args:  [7]
+
+
+sql:  
+SELECT count(*) 
+FROM orders 
+WHERE user_id = ? 
+
+args:  [7]
+
+
+sql:  
+SELECT name 
+FROM tags 
+WHERE user_id = ? 
+
+args:  [7]
+

@@ -10,7 +10,7 @@ import (
 
 	sq "github.com/Masterminds/squirrel"
 
-	"example.com/project/fields/deps"
+	"project/fields/deps"
 )
 
 type DB interface {

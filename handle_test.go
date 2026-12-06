@@ -41,6 +41,14 @@ func TestHandle(t *testing.T) {
 		{name: "closures_on_same_level", file: "signature/signature.go", method: "Grouped"},
 		{name: "underscore_in_name", file: "signature/signature.go", method: "Sync_all"},
 
+		// detection by arguments, without known method names
+		{name: "auto_detect_by_args", file: "auto/auto.go", method: "Load"},
+		{name: "known_name_other_position", file: "auto/auto.go", method: "First"},
+		{name: "mixed_argument_order", file: "order/order.go", method: "Mixed"},
+		{name: "no_context", file: "noctx/noctx.go", method: "Load"},
+		{name: "no_context_literal", file: "noctx/noctx.go", method: "Literal"},
+		{name: "database_sql_without_config", file: "multi/multi.go", method: "Raw"},
+
 		// several db calls
 		{name: "all_calls_printed", file: "multi/multi.go", method: "Sync"},
 		{

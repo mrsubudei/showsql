@@ -1,0 +1,61 @@
+
+sql:  
+DELETE 
+FROM a 
+WHERE id = ? 
+
+args:  [7]
+
+
+sql:  
+SELECT * 
+FROM b 
+WHERE name = ? 
+
+args:  [str1]
+
+
+sql:  UPDATE c 
+SET name = ? 
+WHERE id = ? 
+
+args:  [str1 7]
+
+
+sql:  
+SELECT id 
+FROM d 
+WHERE id > ? 
+
+args:  [7]
+
+
+sql:  UPDATE e 
+SET name = ? 
+WHERE id = ? 
+
+args:  [str1 7]
+
+
+sql:  
+SELECT * 
+FROM f 
+WHERE id = ? 
+
+args:  [7]
+
+
+sql:  
+SELECT * 
+FROM g 
+WHERE id = ? 
+
+args:  [7]
+
+
+sql:  
+INSERT INTO h (id,name) 
+VALUES (?,?) 
+
+args:  [7 str1]
+

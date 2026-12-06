@@ -1,4 +1,4 @@
-module example.com/project
+module project
 
 go 1.22
 

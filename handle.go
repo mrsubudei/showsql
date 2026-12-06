@@ -62,10 +62,7 @@ func Handle(
 	allImports := getImports(file)
 	squirrelImport := getSquirrelImport(allImports)
 
-	callDataMap := GetCallData(file, fset, squirrelImport)
-	if len(callDataMap) == 0 {
-		return errors.New("there is no database calls in this file")
-	}
+	candidates := GetCallData(file, fset, squirrelImport)
 
 	signatureDataMap := ExtractSignature(file)
 
@@ -93,28 +90,11 @@ func Handle(
 		}
 
 		generateData.HasReceiver = stubPlan.HasReceiver
+	}
 
-		for line, callData := range callDataMap {
-			ci, ok := stubPlan.Calls[fmt.Sprintf("%d:%s", line, callData.RecvExpr)]
-			if !ok {
-				continue // no type information: keep the call
-			}
-
-			// squirrel builder methods (psql.Select("a", "b", "c")) and calls
-			// without a query argument (cache.Get(ctx, key, &dst)) are not db calls
-			if ci.Squirrel || !ci.IsQueryArg(callData.SqlArgIdx, callData.IsSqlizer) {
-				delete(callDataMap, line)
-
-				continue
-			}
-
-			callData.CheckStub = ci.ValueRecv
-			callDataMap[line] = callData
-		}
-
-		if len(callDataMap) == 0 {
-			return errors.New("there is no database calls in this file")
-		}
+	callDataMap := ClassifyCalls(candidates, stubPlan)
+	if len(callDataMap) == 0 {
+		return errors.New("there is no database calls in this file")
 	}
 
 	destDir := "cmd/showsql_tmp"

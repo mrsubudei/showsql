@@ -1,0 +1,24 @@
+
+sql:  
+DELETE 
+FROM a 
+WHERE id = ? 
+
+args:  [7]
+
+
+sql:  
+SELECT * 
+FROM b 
+WHERE name = ? 
+
+args:  [str1]
+
+
+sql:  
+SELECT * 
+FROM c 
+WHERE id = ? 
+
+args:  [7]
+
