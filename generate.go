@@ -113,6 +113,10 @@ func ShowsqlPrint(sql string, args interface{}, err error) {
 	fmt.Println("sql: ", prettied)
 	fmt.Println()
 
+	if args == nil {
+		args = []interface{}{} // print "[]" for a query without arguments
+	}
+
 	fmt.Println("args: ", args)
 	fmt.Println()
 }
@@ -379,6 +383,13 @@ func populateSlice(input reflect.Value) reflect.Value {
 	nesting++
 
 	elemType := input.Type().Elem()
+
+	// interface elements cannot be populated, so return an empty slice
+	// instead of a slice of nils ([]interface{}{nil} in printed args)
+	if elemType.Kind() == reflect.Interface {
+		return reflect.MakeSlice(input.Type(), 0, 0)
+	}
+
 	slice := reflect.MakeSlice(input.Type(), elemsCount, elemsCount)
 	isPointer := false
 
