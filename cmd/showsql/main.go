@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/mrsubudei/showsql"
 	"github.com/spf13/pflag"
@@ -18,9 +19,9 @@ var (
 -k     --keep           keep generated files
 -i     --integer        populate all integer variables with 0 value
 -s     --string         populate all string variables with "" value
--b     --boolean        populate all boolean variables with false value
+-b     --bool           populate all boolean variables with false value
 -t     --time           populate all time variables with zero value
--n     --number=int     specify the number of elements to populate slices, maps, arrays 
+-n     --number=int     specify the number of elements to populate slices, maps, arrays (0-10)
 -f     --file=string    specify config file for mutation query names
 `
 )
@@ -61,6 +62,11 @@ func main() {
 
 	pflag.Parse()
 
+	if pflag.NArg() > 0 {
+		log.Fatalf("unexpected arguments: %s (flag values are set as -p=path or -p path)",
+			strings.Join(pflag.Args(), " "))
+	}
+
 	if help {
 		fmt.Println(helpInfo)
 
@@ -81,8 +87,8 @@ func main() {
 		log.Fatal("--path and --method should both be filled or empty")
 	}
 
-	if elemsCount > 10 {
-		log.Fatal("--number should not exceed 10")
+	if elemsCount < 0 || elemsCount > 10 {
+		log.Fatal("--number should be between 0 and 10")
 	}
 
 	flags := showsql.Flags{

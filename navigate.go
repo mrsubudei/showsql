@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode"
@@ -23,7 +24,10 @@ func Navigate(flags Flags) error {
 	}
 
 	clearScreen()
-	fmt.Printf("-p=%s -m=%s\n\n", fileName, method)
+	// the command to run the same without navigation
+	command := append([]string{"showsql", "-p=" + shellQuote(fileName), "-m=" + shellQuote(method)},
+		flags.CommandArgs()...)
+	fmt.Printf("%s\n\n", strings.Join(command, " "))
 
 	return Handle(fileName, method, flags)
 }
@@ -172,4 +176,46 @@ func getAllMethods(fileName string) ([]string, error) {
 	sort.Strings(methods)
 
 	return append([]string{".."}, methods...), nil
+}
+
+// CommandArgs returns the command line flags that differ from the defaults.
+func (f Flags) CommandArgs() []string {
+	var args []string
+
+	for _, flag := range []struct {
+		set  bool
+		name string
+	}{
+		{f.KeepGenerated, "-k"},
+		{f.AllIntsZero, "-i"},
+		{f.AllStrsEmpty, "-s"},
+		{f.AllboolsFalse, "-b"},
+		{f.AllTimeEmpty, "-t"},
+	} {
+		if flag.set {
+			args = append(args, flag.name)
+		}
+	}
+
+	if f.ElemsCount != 1 {
+		args = append(args, fmt.Sprintf("-n=%d", f.ElemsCount))
+	}
+
+	if f.QueriesFile != "" {
+		args = append(args, "-f="+shellQuote(f.QueriesFile))
+	}
+
+	return args
+}
+
+var shellSafeRe = regexp.MustCompile(`^[\w@%+=:,./-]+$`)
+
+// shellQuote quotes s for a shell when it contains spaces or special
+// characters: my dir/x.go -> 'my dir/x.go'.
+func shellQuote(s string) string {
+	if shellSafeRe.MatchString(s) {
+		return s
+	}
+
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

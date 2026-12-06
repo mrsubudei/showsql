@@ -62,10 +62,10 @@ getx:
 - SelectxContext
 ```
 
-The `exec` group is for methods with the arguments `(ctx context.Context, query string, args ...interface{})`
-The `get` group is for methods with the arguments `(ctx context.Context, dest interface{}, query string, args ...interface{})`
-The `execx` group is for methods with the arguments `(ctx context.Context, sq Sqlizer)`
-The `getx` group is for methods with the arguments `(ctx context.Context, dest interface{}, sqlizer Sqlizer)`
+The `exec` group is for methods with the arguments `(ctx context.Context, query string, args ...interface{})`  
+The `get` group is for methods with the arguments `(ctx context.Context, dest interface{}, query string, args ...interface{})`  
+The `execx` group is for methods with the arguments `(ctx context.Context, sq Sqlizer)`  
+The `getx` group is for methods with the arguments `(ctx context.Context, dest interface{}, sqlizer Sqlizer)`  
 _______________________________________________________________________________________________
 If a method contains two or more database calls, all queries are printed in the order they are executed, provided the database is a field or argument of an interface type: it gets a stub, so each call is executed and does nothing. If the database is a concrete type (for example, `*sqlx.DB` or `*pgxpool.Pool`), an early `return` is made after the first query is printed, so only the first query is shown.
 _______________________________________________________________________________________________
@@ -84,17 +84,17 @@ For other interface arguments (and interface fields of the repository struct), s
 An interface cannot be stubbed if it has unexported methods from another package (for example, `testing.TB`) or uses types that cannot be imported (internal packages of other modules). In this case `nil` is passed.
 
 # Options
--v, version
--h, help
--p=string, path to the file
--m=string, method name (or Type.Method)
--k, do not delete the temporary directory
--i, fill all numeric arguments with the default value
--s, fill all string arguments with the default value
--b, fill all boolean arguments with the default value
--t, fill all time.Time arguments with the default value
--n=int, number of elements in filled slices, arrays, and maps (maximum 10)
--f=string, path to the config file listing the database call methods
+-v, version  
+-h, help  
+-p=string, path to the file  
+-m=string, method name (or Type.Method)  
+-k, do not delete the temporary directory  
+-i, fill all numeric arguments with the default value  
+-s, fill all string arguments with the default value  
+-b, fill all boolean arguments with the default value  
+-t, fill all time.Time arguments with the default value  
+-n=int, number of elements in filled slices, arrays, and maps (maximum 10)  
+-f=string, path to the config file listing the database call methods  
 
 # Limitations
 The utility runs your code with generated input, so it cannot handle every case. Known limitations:
