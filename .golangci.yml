@@ -1,0 +1,17 @@
+version: "2"
+
+linters:
+  # errcheck, govet, ineffassign, staticcheck, unused
+  default: standard
+  enable:
+    - errorlint # errors.Is/As instead of == and type assertions on errors
+    - gocritic # common bugs, performance and style issues
+    - misspell # misspelled English words in comments and strings
+    - nolintlint # malformed or unused //nolint directives
+    - unconvert # unnecessary type conversions
+    - usestdlibvars # constants from the standard library instead of literals
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
