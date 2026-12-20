@@ -592,7 +592,7 @@ func populateCommonStruct(t reflect.Type) reflect.Value {
 func getValuePointerType(t reflect.Type, populated reflect.Value, isPointer bool) any {
 	if isPointer {
 		ptr := reflect.New(t)
-		ptr.Elem().Set(populated)
+		ptr.Elem().Set(populated.Convert(t))
 
 		return ptr.Interface()
 	}
@@ -603,7 +603,7 @@ func getValuePointerType(t reflect.Type, populated reflect.Value, isPointer bool
 func getValuePointer(t reflect.Type, populated reflect.Value, isPointer bool) reflect.Value {
 	if isPointer {
 		ptr := reflect.New(t)
-		ptr.Elem().Set(populated)
+		ptr.Elem().Set(populated.Convert(t))
 
 		return ptr
 	}

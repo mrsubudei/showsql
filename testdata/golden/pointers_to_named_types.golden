@@ -1,0 +1,9 @@
+
+sql:  
+SELECT * 
+FROM tasks 
+WHERE status = ? AND id <> ? AND name = ? AND name_status = ? 
+LIMIT 11 
+
+args:  [str1 7 str2 str3]
+

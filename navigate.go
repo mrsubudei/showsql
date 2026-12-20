@@ -27,7 +27,8 @@ func Navigate(flags Flags) error {
 	// the command to run the same without navigation
 	command := append([]string{"showsql", "-p=" + shellQuote(fileName), "-m=" + shellQuote(method)},
 		flags.CommandArgs()...)
-	fmt.Printf("%s\n\n", strings.Join(command, " "))
+	// the output of the queries starts with an empty line
+	fmt.Println(strings.Join(command, " "))
 
 	return Handle(fileName, method, flags)
 }

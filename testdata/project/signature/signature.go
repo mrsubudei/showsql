@@ -49,3 +49,35 @@ func (r *Repo) Sync_all(ctx context.Context) error {
 	_, err := r.db.Exec(ctx, "SELECT 1")
 	return err
 }
+
+type Status string
+
+type ID int64
+
+type Filter struct {
+	Status *Status
+	IDs    []*ID
+	ByName map[string]*Status
+	Limit  uint64
+}
+
+// List: pointers to named primitive types in a struct argument.
+func (r *Repo) List(ctx context.Context, f Filter) error {
+	q := sq.Select("*").From("tasks").Limit(f.Limit)
+	if f.Status != nil {
+		q = q.Where(sq.Eq{"status": *f.Status})
+	}
+
+	for _, id := range f.IDs {
+		q = q.Where(sq.NotEq{"id": *id})
+	}
+
+	for name, s := range f.ByName {
+		q = q.Where(sq.Eq{"name": name, "name_status": *s})
+	}
+
+	sql, args, _ := q.ToSql()
+	_, err := r.db.Exec(ctx, sql, args...)
+
+	return err
+}

@@ -40,8 +40,9 @@ func TestHandle(t *testing.T) {
 		{name: "unnamed_params", file: "signature/signature.go", method: "Unnamed"},
 		{name: "closures_on_same_level", file: "signature/signature.go", method: "Grouped"},
 		{name: "underscore_in_name", file: "signature/signature.go", method: "Sync_all"},
+		{name: "pointers_to_named_types", file: "signature/signature.go", method: "List"},
 
-		// detection by arguments, without known method names
+		// detection by arguments
 		{name: "auto_detect_by_args", file: "auto/auto.go", method: "Load"},
 		{name: "sqlizer_before_dest", file: "auto/auto.go", method: "First"},
 		{name: "mixed_argument_order", file: "order/order.go", method: "Mixed"},
