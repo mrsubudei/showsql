@@ -770,6 +770,25 @@ type CallInfo struct {
 	// variable assigned from the same ToSql() call (sql, args, err :=
 	// q.ToSql()), wherever it is; -1 when there is no such argument
 	AutoArgsIdx int
+	// RunsItself means the receiver is a squirrel builder that runs the
+	// query: q.RunWith(db).QueryContext(ctx), q.QueryRow().Scan(&v)
+	RunsItself bool
+}
+
+// squirrelRunMethods are the methods of squirrel builders that run the query
+// with the runner set by RunWith.
+var squirrelRunMethods = map[string]bool{
+	"Exec": true, "ExecContext": true,
+	"Query": true, "QueryContext": true,
+	"QueryRow": true, "QueryRowContext": true,
+	"Scan": true, "ScanContext": true,
+}
+
+// squirrelWithFuncs are the squirrel functions that run a Sqlizer.
+var squirrelWithFuncs = map[string]bool{
+	"ExecWith": true, "ExecContextWith": true,
+	"QueryWith": true, "QueryContextWith": true,
+	"QueryRowWith": true, "QueryRowContextWith": true,
 }
 
 // callKey identifies a call by the file name (without directory), line and
@@ -824,6 +843,22 @@ func collectCalls(pkg *packages.Package) map[string]CallInfo {
 			ci.Squirrel = obj != nil && obj.Pkg() != nil && obj.Pkg().Path() == squirrelPath
 
 			ci.AutoIdx, ci.AutoSqlizer, ci.AutoArgsIdx = autoQueryArg(call, obj, pkg.Types, modulePath, info, toSQLVars)
+
+			if ci.Squirrel {
+				switch name := sel.Sel.Name; {
+				case squirrelRunMethods[name] && hasToSQL(info.TypeOf(sel.X)):
+					ci.RunsItself = true
+				case squirrelWithFuncs[name]:
+					// sq.ExecWith(db, q): a database call with a Sqlizer argument
+					for i, arg := range call.Args {
+						if t := info.TypeOf(arg); t != nil && hasToSQL(t) {
+							ci.Squirrel, ci.AutoIdx, ci.AutoSqlizer = false, i, true
+
+							break
+						}
+					}
+				}
+			}
 
 			pos := pkg.Fset.Position(call.Pos())
 			key := callKey(pos.Filename, pos.Line, exprSource(sel.X, pkg.Fset))

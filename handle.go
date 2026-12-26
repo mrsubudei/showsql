@@ -56,7 +56,6 @@ func Handle(
 	}
 
 	allImports := getImports(file)
-	squirrelImport := getSquirrelImport(allImports)
 
 	signatureDataMap := ExtractSignature(file)
 
@@ -90,7 +89,7 @@ func Handle(
 
 	// database calls are rewritten in all files of the package: the method may
 	// call a wrapper declared in another file
-	calls, signatures, err := packageCalls(stubPlan, fileName, file, fset, squirrelImport)
+	calls, signatures, err := packageCalls(stubPlan, fileName, file, fset)
 	if err != nil {
 		return err
 	}
@@ -149,7 +148,6 @@ func packageCalls(
 	fileName string,
 	file *ast.File,
 	fset *token.FileSet,
-	squirrelImport string,
 ) (map[string]map[int]CallData, map[string]map[token.Pos]SignatureData, error) {
 	calls := map[string]map[int]CallData{}
 	signatures := map[string]map[token.Pos]SignatureData{}
@@ -158,7 +156,7 @@ func packageCalls(
 	for _, path := range plan.Files {
 		base := filepath.Base(path)
 
-		f, imp := file, squirrelImport
+		f := file
 		if base != filepath.Base(fileName) {
 			var err error
 
@@ -166,11 +164,9 @@ func packageCalls(
 			if err != nil {
 				return nil, nil, errors.Wrap(err, "parser.ParseFile")
 			}
-
-			imp = getSquirrelImport(getImports(f))
 		}
 
-		fileCalls := ClassifyCalls(path, GetCallData(f, fset, imp), plan)
+		fileCalls := ClassifyCalls(path, GetCallData(f, fset), plan)
 		calls[base] = fileCalls
 		signatures[base] = ExtractSignature(f)
 		total += len(fileCalls)

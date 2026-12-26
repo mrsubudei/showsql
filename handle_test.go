@@ -60,6 +60,12 @@ func TestHandle(t *testing.T) {
 		{name: "no_context_const", file: "noctx/noctx.go", method: "Const"},
 		{name: "literal_not_first_is_skipped", file: "noctx/noctx.go", method: "LiteralAfterDest"},
 
+		// squirrel runs the query itself
+		{name: "run_with_query_context", file: "runwith/runwith.go", method: "List"},
+		{name: "run_with_query_row_scan", file: "runwith/runwith.go", method: "Get"},
+		{name: "run_with_exec_from_package", file: "runwith/runwith.go", method: "Delete"},
+		{name: "exec_context_with", file: "runwith/runwith.go", method: "Update"},
+
 		// wrappers in another file of the package
 		{name: "wrapper_in_another_file", file: "wrap/users.go", method: "GetByID"},
 		{name: "wrapper_in_another_file_on_interface", file: "wrap/users.go", method: "Archive"},

@@ -1,0 +1,7 @@
+
+sql:  UPDATE users 
+SET name = ? 
+WHERE id = ? 
+
+args:  [str1 7]
+

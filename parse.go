@@ -199,25 +199,6 @@ func getImports(file *ast.File) []string {
 	return result
 }
 
-func getSquirrelImport(allImports []string) string {
-	result := "squirrel"
-
-	for _, imp := range allImports {
-		if !strings.Contains(imp, "github.com/Masterminds/squirrel") {
-			continue
-		}
-
-		sl := strings.Split(imp, " ")
-		if len(sl) > 1 {
-			result = sl[0]
-		}
-
-		break
-	}
-
-	return result
-}
-
 type CallData struct {
 	// ParentFunc is the position of the enclosing function or closure
 	ParentFunc     token.Pos
@@ -271,7 +252,6 @@ func (d *CallData) setQuery(idx int, sqlizer bool, argsIdx int) bool {
 func GetCallData(
 	node *ast.File,
 	fset *token.FileSet,
-	squirrelImport string,
 ) map[int][]CallData {
 	var (
 		result = make(map[int][]CallData)
@@ -301,7 +281,7 @@ func GetCallData(
 				return true // package-level initialization
 			}
 
-			callData, ok := getCallData(expr, fset, squirrelImport)
+			callData, ok := getCallData(expr, fset)
 			if !ok {
 				return true
 			}
@@ -319,14 +299,13 @@ func GetCallData(
 	return result
 }
 
-func getCallData(expr *ast.CallExpr, fset *token.FileSet, squirrelImport string) (CallData, bool) {
+// getCallData returns a candidate for a call like x.F(...). Squirrel calls
+// and calls without arguments are candidates too: a builder may run the
+// query itself (q.RunWith(db).Exec(), sq.ExecWith(db, q)); ClassifyCalls
+// decides by the types.
+func getCallData(expr *ast.CallExpr, fset *token.FileSet) (CallData, bool) {
 	fun, ok := callSelector(expr)
-	if !ok || len(expr.Args) == 0 {
-		return CallData{}, false
-	}
-
-	baseIdent := getBaseIdentifier(fun.X)
-	if baseIdent == "" || baseIdent == squirrelImport {
+	if !ok || getBaseIdentifier(fun.X) == "" {
 		return CallData{}, false
 	}
 
@@ -351,15 +330,23 @@ func ClassifyCalls(fileName string, candidates map[int][]CallData, plan *StubPla
 	for line, calls := range candidates {
 		for _, cd := range calls {
 			ci, ok := plan.Calls[callKey(fileName, line, cd.RecvExpr)]
-			if !ok || ci.Squirrel || ci.AutoIdx < 0 {
+			if !ok {
 				continue
 			}
 
-			if !cd.setQuery(ci.AutoIdx, ci.AutoSqlizer, ci.AutoArgsIdx) {
+			switch {
+			case ci.RunsItself:
+				// q.RunWith(db).QueryContext(ctx): the receiver is the query;
+				// the runner is never a stub, so the method returns early
+				cd.SqlArgIdx, cd.IsSqlizer, cd.SqlizerVarName = -1, true, cd.RecvExpr
+			case ci.Squirrel || ci.AutoIdx < 0:
 				continue
+			case !cd.setQuery(ci.AutoIdx, ci.AutoSqlizer, ci.AutoArgsIdx):
+				continue
+			default:
+				cd.CheckStub = ci.ValueRecv
 			}
 
-			cd.CheckStub = ci.ValueRecv
 			result[line] = cd
 
 			break
