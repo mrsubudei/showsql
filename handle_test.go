@@ -46,6 +46,8 @@ func TestHandle(t *testing.T) {
 		{name: "auto_detect_by_args", file: "auto/auto.go", method: "Load"},
 		{name: "sqlizer_before_dest", file: "auto/auto.go", method: "First"},
 		{name: "mixed_argument_order", file: "order/order.go", method: "Mixed"},
+		{name: "query_row_on_interface", file: "row/row.go", method: "Get"},
+		{name: "query_row_on_concrete_type", file: "row/row.go", method: "GetFromPool"},
 		{name: "no_context", file: "noctx/noctx.go", method: "Load"},
 		{name: "no_context_literal", file: "noctx/noctx.go", method: "Literal"},
 		{name: "no_context_const", file: "noctx/noctx.go", method: "Const"},

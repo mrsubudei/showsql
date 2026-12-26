@@ -48,7 +48,7 @@ A database call is any call that gets a squirrel builder or the result of its `T
 - a builder (any `Sqlizer`, i.e. a value with a `ToSql` method): `r.db.Getx(ctx, &dst, query)`;
 - the query string from `ToSql()` and its arguments: `sql, args, err := query.ToSql()`, then `r.db.Exec(ctx, sql, args...)`.
 
-The order of the arguments does not matter: the context, `dest`, labels and options can go anywhere, and the context is not required. Calls of squirrel builder methods (`psql.Select("id", "name")`), standard library functions (except `database/sql`) and functions that do not return an `error` as the last result are not treated as database calls. Wrappers declared in your package are executed, and the database call inside them is printed.
+The order of the arguments does not matter: the context, `dest`, labels and options can go anywhere, and the context is not required. Calls of squirrel builder methods (`psql.Select("id", "name")`), standard library functions (except `database/sql`) and functions that return neither an `error` as the last result nor a row with a `Scan` method (`QueryRow` of pgx and `database/sql`) are not treated as database calls. Wrappers declared in your package are executed, and the database call inside them is printed.
 
 A query in a string literal or a constant is supported only in a fixed position: as the first argument, or the first after the context, followed by the query arguments: `r.db.Exec(ctx, "UPDATE users SET name = ? WHERE id = ?", name, id)`. The literal must start with an SQL keyword (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `WITH` and so on).
 

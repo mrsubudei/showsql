@@ -797,7 +797,8 @@ func collectCalls(pkg *packages.Package, fileName string) map[string]CallInfo {
 //   - a string variable assigned from ToSql(): sql, args, err := q.ToSql().
 //
 // To skip helpers, loggers and the like, the called function must return an
-// error as its last result and must not be declared in squirrel, in the
+// error as its last result, or a single row with a Scan method (QueryRow of
+// pgx and database/sql), and must not be declared in squirrel, in the
 // standard library (except database/sql) or in the package itself (its code
 // is executed and analyzed anyway; interface methods are allowed).
 func autoQueryArg(
@@ -809,7 +810,7 @@ func autoQueryArg(
 	toSQLVars map[types.Object]types.Object,
 ) (queryIdx int, sqlizer bool, argsIdx int) {
 	sig, ok := info.TypeOf(call.Fun).(*types.Signature)
-	if !ok || sig.Results().Len() == 0 || !isError(sig.Results().At(sig.Results().Len()-1).Type()) {
+	if !ok || !returnsErrorOrRow(sig) {
 		return -1, false, -1
 	}
 
@@ -874,6 +875,27 @@ func autoQueryArg(
 	}
 
 	return -1, false, -1
+}
+
+// returnsErrorOrRow reports whether the last result of sig is an error, or
+// sig returns a single value with a Scan method: QueryRow(...) pgx.Row and
+// QueryRow(...) *sql.Row return the error from Scan.
+func returnsErrorOrRow(sig *types.Signature) bool {
+	results := sig.Results()
+
+	switch {
+	case results.Len() == 0:
+		return false
+	case isError(results.At(results.Len() - 1).Type()):
+		return true
+	case results.Len() == 1:
+		obj, _, _ := types.LookupFieldOrMethod(results.At(0).Type(), true, nil, "Scan")
+		_, ok := obj.(*types.Func)
+
+		return ok
+	}
+
+	return false
 }
 
 // sqlLiteralArg returns the index of the query passed as a string constant
