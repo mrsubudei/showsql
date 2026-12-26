@@ -191,7 +191,7 @@ func addPrintLines(writer *bufio.Writer, callData CallData, returns []string) er
 	}
 
 	if callData.CheckStub {
-		fmt.Fprintf(&sb, "if !showsqlIsStub(func() any { return %s }) {\n", callData.RecvExpr)
+		fmt.Fprintf(&sb, "if !showsqlIsStub(func() interface{} { return %s }) {\n", callData.RecvExpr)
 	} else {
 		sb.WriteString("{\n")
 	}

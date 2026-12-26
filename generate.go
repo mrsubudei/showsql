@@ -216,7 +216,7 @@ var nesting int
 
 const maxNesting = 10000
 
-func ShowsqlPopulate(input any) any {
+func ShowsqlPopulate(input interface{}) interface{} {
 	if input == nil {
 		return nil
 	}
@@ -496,7 +496,7 @@ func populateStruct(t reflect.Type) reflect.Value {
 }
 
 func populatePrimitive(t reflect.Type) reflect.Value {
-	var value any
+	var value interface{}
 	switch t.Kind() {
 	case reflect.Int:
 		value = NextInt()
@@ -589,7 +589,7 @@ func populateCommonStruct(t reflect.Type) reflect.Value {
 	return populateStruct(t)
 }
 
-func getValuePointerType(t reflect.Type, populated reflect.Value, isPointer bool) any {
+func getValuePointerType(t reflect.Type, populated reflect.Value, isPointer bool) interface{} {
 	if isPointer {
 		ptr := reflect.New(t)
 		ptr.Elem().Set(populated.Convert(t))

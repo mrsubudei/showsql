@@ -23,7 +23,9 @@ func TestHandle(t *testing.T) {
 	}
 
 	tests := []struct {
-		name   string
+		name string
+		// dir is the module in testdata, "project" when empty
+		dir    string
 		file   string
 		method string
 		flags  Flags
@@ -60,6 +62,9 @@ func TestHandle(t *testing.T) {
 		{name: "all_calls_printed", file: "multi/multi.go", method: "Sync"},
 		{name: "concrete_db_stops_after_first", file: "multi/multi.go", method: "Raw"},
 
+		// generated code in a module before generics
+		{name: "go_1_17_module", dir: "oldgo", file: "repo/repo.go", method: "Archive"},
+
 		// stubs and fields
 		{name: "interface_args", file: "argstubs/argstubs.go", method: "Archive"},
 		{name: "not_stubbable_interface_arg", file: "argstubs/argstubs.go", method: "WithTB"},
@@ -88,16 +93,23 @@ func TestHandle(t *testing.T) {
 		{name: "not_go_file", file: "go.mod", method: "Load", wantErr: "this is not .go file"},
 	}
 
-	goldenDir, err := filepath.Abs(filepath.Join("testdata", "golden"))
+	testdata, err := filepath.Abs("testdata")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Handle works with paths relative to the module root
-	t.Chdir(filepath.Join("testdata", "project"))
+	goldenDir := filepath.Join(testdata, "golden")
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			dir := tt.dir
+			if dir == "" {
+				dir = "project"
+			}
+
+			// Handle works with paths relative to the module root
+			t.Chdir(filepath.Join(testdata, dir))
+
 			var stdout, stderr bytes.Buffer
 
 			flags := tt.flags

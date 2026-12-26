@@ -1,0 +1,7 @@
+
+sql:  UPDATE users 
+SET archived_at = ? 
+WHERE id = ? AND tag IN (?) 
+
+args:  [2025-01-01 15:00:00 +0000 UTC 7 str1]
+
