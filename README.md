@@ -5,6 +5,8 @@ showsql is a utility that analyzes Go code, extracts SQL queries built with gith
 
 When a query is built with a squirrel builder, it is often hard to tell from the code what SQL it produces: conditions are added in branches, columns come from constants, and so on. Calling `ToSql()` and printing the result is not always simple either: the code may run asynchronously, in a cron job, or only in specific cases. showsql runs the method you choose with generated arguments and prints the queries it builds, without changing your code and without a database.
 
+![showsql demo](docs/demo.gif)
+
 # Installation
 ```
 go install github.com/mrsubudei/showsql/cmd/showsql@latest
