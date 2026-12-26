@@ -9,9 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 	"golang.org/x/tools/imports"
@@ -184,15 +186,44 @@ func packageCalls(
 	return calls, signatures, nil
 }
 
+// buildNoticeDelay is how long the build may take before showsql tells that
+// it is still building (the first run compiles all dependencies).
+var buildNoticeDelay = 3 * time.Second
+
 func executeMain(destDir string, stdout, stderr io.Writer) error {
-	cmd := exec.Command("go", "run", "./"+destDir)
-	// stream the output, so compile errors, panics and the queries printed
-	// before a panic are visible
+	bin := filepath.Join(destDir, "showsql_bin")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+
+	build := exec.Command("go", "build", "-o", bin, "./"+destDir)
+	build.Stdout = stderr
+	build.Stderr = stderr
+
+	notice := time.AfterFunc(buildNoticeDelay, func() {
+		_, _ = fmt.Fprintln(stderr, "showsql: building the generated program; the first run compiles all dependencies and may take a while...")
+	})
+
+	err := build.Run()
+	notice.Stop()
+
+	if err != nil {
+		return errors.Wrapf(err, "build of the generated program failed, run with -k to inspect %s", destDir)
+	}
+
+	absBin, err := filepath.Abs(bin)
+	if err != nil {
+		return errors.Wrap(err, "filepath.Abs")
+	}
+
+	cmd := exec.Command(absBin)
+	// stream the output, so panics and the queries printed before a panic
+	// are visible
 	out := newQueryWriter(stdout)
 	cmd.Stdout = out
 	cmd.Stderr = stderr
 
-	err := cmd.Run()
+	err = cmd.Run()
 	if flushErr := out.Flush(); flushErr != nil && err == nil {
 		err = flushErr
 	}

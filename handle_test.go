@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 var update = flag.Bool("update", false, "update golden files")
@@ -111,6 +112,9 @@ func TestHandle(t *testing.T) {
 		{name: "unknown_method", file: "builder/builder.go", method: "Nope", wantErr: "there is no Nope method"},
 		{name: "not_go_file", file: "go.mod", method: "Load", wantErr: "this is not .go file"},
 	}
+
+	// the build notice would make stderr depend on the build cache
+	buildNoticeDelay = time.Hour
 
 	testdata, err := filepath.Abs("testdata")
 	if err != nil {
