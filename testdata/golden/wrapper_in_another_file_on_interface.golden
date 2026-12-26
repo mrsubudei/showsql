@@ -1,0 +1,15 @@
+
+sql:  UPDATE users 
+SET archived = ? 
+WHERE id = ? 
+
+args:  [true 7]
+
+
+sql:  
+DELETE 
+FROM sessions 
+WHERE user_id = ? 
+
+args:  [7]
+

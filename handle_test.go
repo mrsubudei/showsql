@@ -60,6 +60,10 @@ func TestHandle(t *testing.T) {
 		{name: "no_context_const", file: "noctx/noctx.go", method: "Const"},
 		{name: "literal_not_first_is_skipped", file: "noctx/noctx.go", method: "LiteralAfterDest"},
 
+		// wrappers in another file of the package
+		{name: "wrapper_in_another_file", file: "wrap/users.go", method: "GetByID"},
+		{name: "wrapper_in_another_file_on_interface", file: "wrap/users.go", method: "Archive"},
+
 		// several db calls
 		{name: "all_calls_printed", file: "multi/multi.go", method: "Sync"},
 		{name: "concrete_db_stops_after_first", file: "multi/multi.go", method: "Raw"},

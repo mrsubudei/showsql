@@ -345,12 +345,12 @@ func getCallData(expr *ast.CallExpr, fset *token.FileSet, squirrelImport string)
 // ClassifyCalls keeps the database calls among the candidates, at most one
 // per line (the outermost). A call is detected by its arguments, see
 // CallInfo.AutoIdx.
-func ClassifyCalls(candidates map[int][]CallData, plan *StubPlan) map[int]CallData {
+func ClassifyCalls(fileName string, candidates map[int][]CallData, plan *StubPlan) map[int]CallData {
 	result := make(map[int]CallData)
 
 	for line, calls := range candidates {
 		for _, cd := range calls {
-			ci, ok := plan.Calls[fmt.Sprintf("%d:%s", line, cd.RecvExpr)]
+			ci, ok := plan.Calls[callKey(fileName, line, cd.RecvExpr)]
 			if !ok || ci.Squirrel || ci.AutoIdx < 0 {
 				continue
 			}

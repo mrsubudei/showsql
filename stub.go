@@ -25,9 +25,11 @@ type StubPlan struct {
 	// HasReceiver reports that the stubs file defines showsqlReceiver(),
 	// which returns the receiver with populated fields.
 	HasReceiver bool
-	// Calls holds type information about calls in fileName made through a
-	// selector, keyed by "line:receiver", e.g. "42:r.db".
+	// Calls holds type information about calls made through a selector in
+	// all files of the package, keyed by callKey: "store.go:42:r.db".
 	Calls map[string]CallInfo
+	// Files are the Go files of the package (absolute paths)
+	Files []string
 	// File is the content of the generated stubs file (package main).
 	File []byte
 }
@@ -37,7 +39,7 @@ type StubPlan struct {
 // every interface used by its arguments. Stub methods call function
 // arguments (callbacks) and return non-nil values: populated values, nested
 // stubs for interfaces and nil for error.
-func BuildStubs(srcDir, fileName, structName, methodName string) (*StubPlan, error) {
+func BuildStubs(srcDir, structName, methodName string) (*StubPlan, error) {
 	if srcDir == "" {
 		srcDir = "."
 	}
@@ -91,7 +93,8 @@ func BuildStubs(srcDir, fileName, structName, methodName string) (*StubPlan, err
 	sig := fn.Type().(*types.Signature)
 	plan := &StubPlan{
 		ArgExprs: make([]string, sig.Params().Len()),
-		Calls:    collectCalls(pkg, fileName),
+		Calls:    collectCalls(pkg),
+		Files:    pkg.GoFiles,
 	}
 
 	for i := 0; i < sig.Params().Len(); i++ {
@@ -730,12 +733,18 @@ type CallInfo struct {
 	AutoArgsIdx int
 }
 
-// collectCalls returns type information about selector calls in fileName.
-func collectCalls(pkg *packages.Package, fileName string) map[string]CallInfo {
+// callKey identifies a call by the file name (without directory), line and
+// receiver expression: "store.go:42:r.db".
+func callKey(file string, line int, recv string) string {
+	return fmt.Sprintf("%s:%d:%s", filepath.Base(file), line, recv)
+}
+
+// collectCalls returns type information about selector calls in all files of
+// the package.
+func collectCalls(pkg *packages.Package) map[string]CallInfo {
 	result := map[string]CallInfo{}
 
-	absFile, err := filepath.Abs(fileName)
-	if err != nil || pkg.TypesInfo == nil {
+	if pkg.TypesInfo == nil {
 		return result
 	}
 
@@ -747,10 +756,6 @@ func collectCalls(pkg *packages.Package, fileName string) map[string]CallInfo {
 	}
 
 	for _, f := range pkg.Syntax {
-		if pkg.Fset.Position(f.Pos()).Filename != absFile {
-			continue
-		}
-
 		toSQLVars := toSQLVariables(f, info)
 
 		ast.Inspect(f, func(n ast.Node) bool {
@@ -781,7 +786,8 @@ func collectCalls(pkg *packages.Package, fileName string) map[string]CallInfo {
 
 			ci.AutoIdx, ci.AutoSqlizer, ci.AutoArgsIdx = autoQueryArg(call, obj, pkg.Types, modulePath, info, toSQLVars)
 
-			key := fmt.Sprintf("%d:%s", pkg.Fset.Position(call.Pos()).Line, exprSource(sel.X, pkg.Fset))
+			pos := pkg.Fset.Position(call.Pos())
+			key := callKey(pos.Filename, pos.Line, exprSource(sel.X, pkg.Fset))
 			result[key] = ci
 
 			return true

@@ -13,10 +13,13 @@ import (
 	"github.com/pkg/errors"
 )
 
+// CopyAndModifyFiles copies the Go files of srcDir to destDir and inserts the
+// printing code before the database calls of each file (calls and signatures
+// are keyed by the file name without directory).
 func CopyAndModifyFiles(
-	srcDir, destDir, fileName string,
-	callDataMap map[int]CallData,
-	signatureMap map[token.Pos]SignatureData,
+	srcDir, destDir string,
+	calls map[string]map[int]CallData,
+	signatures map[string]map[token.Pos]SignatureData,
 ) error {
 	err := os.MkdirAll(destDir, os.ModePerm)
 	if err != nil {
@@ -39,7 +42,8 @@ func CopyAndModifyFiles(
 
 		destPath := filepath.Join(destDir, relPath)
 
-		err = copyFile(path, destPath, fileName, callDataMap, signatureMap)
+		base := filepath.Base(path)
+		err = copyFile(path, destPath, calls[base], signatures[base])
 
 		return errors.Wrap(err, "copyFile")
 	})
@@ -48,7 +52,7 @@ func CopyAndModifyFiles(
 }
 
 func copyFile(
-	src, dest, fileName string,
+	src, dest string,
 	callDataMap map[int]CallData,
 	signatureMap map[token.Pos]SignatureData,
 ) (err error) {
@@ -100,7 +104,7 @@ func copyFile(
 		}
 
 		callData, hasCallData := callDataMap[lineNumber]
-		if src != fileName || !hasCallData {
+		if !hasCallData {
 			_, err := writer.WriteString(line + "\n")
 			if err != nil {
 				return errors.Wrap(err, "writer.WriteString")

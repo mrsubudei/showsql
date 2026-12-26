@@ -48,7 +48,7 @@ A database call is any call that gets a squirrel builder or the result of its `T
 - a builder (any `Sqlizer`, i.e. a value with a `ToSql` method): `r.db.Getx(ctx, &dst, query)`;
 - the query string from `ToSql()` and its arguments: `sql, args, err := query.ToSql()`, then `r.db.Exec(ctx, sql, args...)`.
 
-The order of the arguments does not matter: the context, `dest`, labels and options can go anywhere, and the context is not required. Calls of squirrel builder methods (`psql.Select("id", "name")`), standard library functions (except `database/sql`) and functions that return neither an `error` as the last result nor a row with a `Scan` method (`QueryRow` of pgx and `database/sql`) are not treated as database calls. Wrappers declared in your package are executed, and the database call inside them is printed.
+The order of the arguments does not matter: the context, `dest`, labels and options can go anywhere, and the context is not required. Calls of squirrel builder methods (`psql.Select("id", "name")`), standard library functions (except `database/sql`) and functions that return neither an `error` as the last result nor a row with a `Scan` method (`QueryRow` of pgx and `database/sql`) are not treated as database calls. Wrappers declared in your package (in any of its files) are executed, and the database call inside them is printed: for example, `r.get(ctx, &dst, query)` declared in `store.go` and called from `users.go`.
 
 A query in a string literal or a constant is supported only in a fixed position: as the first argument, or the first after the context, followed by the query arguments: `r.db.Exec(ctx, "UPDATE users SET name = ? WHERE id = ?", name, id)`. The literal must start with an SQL keyword (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `WITH` and so on).
 
@@ -103,7 +103,6 @@ The utility runs your code with generated input, so it cannot handle every case.
 - The package must compile: database calls are detected by the types of their arguments.
 - The query must be passed as a builder or as the string variable from `ToSql()` itself. A string changed after `ToSql()` (`sql + " FOR UPDATE"`, `fmt.Sprintf(...)`, a type conversion), a query received as a `string` parameter or returned by your own helper instead of `ToSql()` is not detected.
 - A query in a string literal or a constant is detected only as the first argument or the first after the context, and only if it starts with an SQL keyword; everything after it is printed as the query arguments. A query in a string variable, a field or the result of `fmt.Sprintf` is not detected.
-- A wrapper declared in your package in another file than the method is executed as is: the database call inside it is not printed (and panics if the database is not a stub).
 - Code is inserted line by line before the database call, so a database call inside a multi-line expression, or two database calls on the same line, may not be handled.
 - The package is copied into `cmd/showsql_tmp` and compiled as `package main`: `init` functions of the package are executed, and `//go:embed` directives with relative paths do not work.
 - The utility must be run from the module root (the directory with `go.mod`), and the Go toolchain must be installed.

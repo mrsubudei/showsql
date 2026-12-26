@@ -2,6 +2,7 @@ package showsql
 
 import (
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io"
@@ -57,8 +58,6 @@ func Handle(
 	allImports := getImports(file)
 	squirrelImport := getSquirrelImport(allImports)
 
-	candidates := GetCallData(file, fset, squirrelImport)
-
 	signatureDataMap := ExtractSignature(file)
 
 	signatureData, err := getSignatureData(signatureDataMap, callMethodName)
@@ -78,7 +77,7 @@ func Handle(
 
 	// database calls are detected by the types of their arguments, so the
 	// package must load
-	stubPlan, err := BuildStubs(srcDir, fileName, signatureData.StructName, signatureData.MethodName)
+	stubPlan, err := BuildStubs(srcDir, signatureData.StructName, signatureData.MethodName)
 	if err != nil {
 		return errors.Wrap(err, "load package")
 	}
@@ -89,9 +88,11 @@ func Handle(
 
 	generateData.HasReceiver = stubPlan.HasReceiver
 
-	callDataMap := ClassifyCalls(candidates, stubPlan)
-	if len(callDataMap) == 0 {
-		return errors.New("there is no database calls in this file")
+	// database calls are rewritten in all files of the package: the method may
+	// call a wrapper declared in another file
+	calls, signatures, err := packageCalls(stubPlan, fileName, file, fset, squirrelImport)
+	if err != nil {
+		return err
 	}
 
 	destDir := "cmd/showsql_tmp"
@@ -100,7 +101,7 @@ func Handle(
 
 	deleteTmpFolder(destDir, false)
 
-	if err := CopyAndModifyFiles(srcDir, destDir, fileName, callDataMap, signatureDataMap); err != nil {
+	if err := CopyAndModifyFiles(srcDir, destDir, calls, signatures); err != nil {
 		return errors.Wrap(err, "CopyAndModifyFiles")
 	}
 
@@ -138,6 +139,48 @@ func Handle(
 	err = executeMain(destDir, flags.Stdout, flags.Stderr)
 
 	return errors.Wrap(err, "executeMain")
+}
+
+// packageCalls returns the database calls and the function signatures of
+// each file of the package, keyed by the file name without directory. The
+// target file is already parsed.
+func packageCalls(
+	plan *StubPlan,
+	fileName string,
+	file *ast.File,
+	fset *token.FileSet,
+	squirrelImport string,
+) (map[string]map[int]CallData, map[string]map[token.Pos]SignatureData, error) {
+	calls := map[string]map[int]CallData{}
+	signatures := map[string]map[token.Pos]SignatureData{}
+	total := 0
+
+	for _, path := range plan.Files {
+		base := filepath.Base(path)
+
+		f, imp := file, squirrelImport
+		if base != filepath.Base(fileName) {
+			var err error
+
+			f, err = parser.ParseFile(fset, path, nil, parser.AllErrors)
+			if err != nil {
+				return nil, nil, errors.Wrap(err, "parser.ParseFile")
+			}
+
+			imp = getSquirrelImport(getImports(f))
+		}
+
+		fileCalls := ClassifyCalls(path, GetCallData(f, fset, imp), plan)
+		calls[base] = fileCalls
+		signatures[base] = ExtractSignature(f)
+		total += len(fileCalls)
+	}
+
+	if total == 0 {
+		return nil, nil, errors.New("there is no database calls in this package")
+	}
+
+	return calls, signatures, nil
 }
 
 func executeMain(destDir string, stdout, stderr io.Writer) error {
