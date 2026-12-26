@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/constant"
 	"go/format"
+	"go/token"
 	"go/types"
 	"os"
 	"path/filepath"
@@ -81,13 +82,15 @@ func BuildStubs(srcDir, structName, methodName string) (*StubPlan, error) {
 	}
 
 	g := &stubGen{
-		target:      pkg.Types,
-		modulePath:  modulePath,
-		placeholder: detectPlaceholder(pkg.GoFiles),
-		importer:    modulePath + "/cmd/showsql_tmp",
-		imports:     map[string]string{},
-		names:       map[string]bool{},
-		stubs:       map[string]*stubType{},
+		target:          pkg.Types,
+		modulePath:      modulePath,
+		placeholder:     detectPlaceholder(pkg.GoFiles),
+		fset:            pkg.Fset,
+		dirPlaceholders: map[string]string{},
+		importer:        modulePath + "/cmd/showsql_tmp",
+		imports:         map[string]string{},
+		names:           map[string]bool{},
+		stubs:           map[string]*stubType{},
 	}
 
 	sig := fn.Type().(*types.Signature)
@@ -137,12 +140,15 @@ type stubGen struct {
 	target      *types.Package
 	modulePath  string
 	placeholder string // squirrel placeholder format used in the package, e.g. Dollar
-	extra       string // additional generated code (receiver constructor)
-	importer    string
-	imports     map[string]string // path -> alias
-	names       map[string]bool   // used aliases
-	stubs       map[string]*stubType
-	order       []*stubType
+	fset        *token.FileSet
+	// dirPlaceholders caches the placeholder formats found in other packages
+	dirPlaceholders map[string]string
+	extra           string // additional generated code (receiver constructor)
+	importer        string
+	imports         map[string]string // path -> alias
+	names           map[string]bool   // used aliases
+	stubs           map[string]*stubType
+	order           []*stubType
 }
 
 // stubFor returns the name of the stub type implementing t, generating it
@@ -599,6 +605,14 @@ func (g *stubGen) structLiteral(t types.Type, st *types.Struct, visiting map[str
 			continue
 		}
 
+		// a builder field of a struct from another package, e.g. Builder of
+		// pkg/postgres.Postgres set with PlaceholderFormat in its constructor
+		if isSquirrelBuilder(f.Type()) && g.placeholder == "" {
+			fields = append(fields, fmt.Sprintf("%s: %s,", f.Name(), g.builderExpr(g.fieldPlaceholder(f))))
+
+			continue
+		}
+
 		if expr, ok := g.fieldExpr(f.Type(), visiting, depth); ok {
 			fields = append(fields, fmt.Sprintf("%s: %s,", f.Name(), expr))
 		}
@@ -611,17 +625,42 @@ func (g *stubGen) structLiteral(t types.Type, st *types.Struct, visiting map[str
 	return g.typeStr(t) + "{\n" + strings.Join(fields, "\n") + "\n}"
 }
 
+// builderExpr returns squirrel.StatementBuilder with the placeholder format,
+// the default one (?) when placeholder is empty.
+func (g *stubGen) builderExpr(placeholder string) string {
+	sq := g.imp(squirrelPath, "squirrel")
+	if placeholder == "" {
+		return sq + ".StatementBuilder"
+	}
+
+	return fmt.Sprintf("%s.StatementBuilder.PlaceholderFormat(%s.%s)", sq, sq, placeholder)
+}
+
+// fieldPlaceholder returns the placeholder format found in the sources of the
+// package that declares field f.
+func (g *stubGen) fieldPlaceholder(f *types.Var) string {
+	file := g.fset.Position(f.Pos()).Filename
+	if file == "" {
+		return ""
+	}
+
+	dir := filepath.Dir(file)
+	if p, ok := g.dirPlaceholders[dir]; ok {
+		return p
+	}
+
+	files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+	g.dirPlaceholders[dir] = detectPlaceholder(files)
+
+	return g.dirPlaceholders[dir]
+}
+
 // fieldExpr returns an expression for a struct field of type t; false means
 // the field keeps its zero value.
 func (g *stubGen) fieldExpr(t types.Type, visiting map[string]int, depth int) (string, bool) {
 	switch {
 	case isSquirrelBuilder(t):
-		sq := g.imp(squirrelPath, "squirrel")
-		if g.placeholder != "" {
-			return fmt.Sprintf("%s.StatementBuilder.PlaceholderFormat(%s.%s)", sq, sq, g.placeholder), true
-		}
-
-		return sq + ".StatementBuilder", true
+		return g.builderExpr(g.placeholder), true
 	case isError(t):
 		return "", false
 	case isContext(t):

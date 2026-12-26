@@ -39,7 +39,7 @@ The fields of the repository struct are populated before the method is called, s
 - function fields get functions that call their callback arguments and return populated values;
 - structs and pointers to structs declared in your module, and anonymous structs, are populated recursively (up to 5 levels deep);
 - string, numeric, boolean and `time.Duration` fields are populated like method arguments;
-- `squirrel.StatementBuilderType` fields get `squirrel.StatementBuilder` with the placeholder format found in the package sources (for example, `PlaceholderFormat(sq.Dollar)` in a constructor); if none is found, the default `?` placeholder is used.
+- `squirrel.StatementBuilderType` fields get `squirrel.StatementBuilder` with the placeholder format found in the package sources (for example, `PlaceholderFormat(sq.Dollar)` in a constructor) or, if there is none, in the package that declares the field (for example, `Builder` of an embedded `*postgres.Postgres` set in `postgres.New`); if none is found, the default `?` placeholder is used.
 
 Pointers to third-party structs (`*sql.DB`, `*zap.Logger`, `*pgxpool.Pool` and so on), unexported fields of structs from other packages, slices, maps and channels keep zero values, so calling methods on them before the database call still panics. Constructors are not called.
 _______________________________________________________________________________________________

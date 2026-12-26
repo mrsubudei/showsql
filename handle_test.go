@@ -75,6 +75,7 @@ func TestHandle(t *testing.T) {
 		{name: "interface_args", file: "argstubs/argstubs.go", method: "Archive"},
 		{name: "not_stubbable_interface_arg", file: "argstubs/argstubs.go", method: "WithTB"},
 		{name: "receiver_fields", file: "fields/fields.go", method: "Archive"},
+		{name: "placeholder_from_another_package", file: "pgrepo/pgrepo.go", method: "GetByID"},
 		{name: "stub_bool_is_false", file: "cache/cache.go", method: "Load"},
 
 		// paths and method names
