@@ -100,12 +100,23 @@ var keywords = map[string]struct{}{
 
 // FormatSQL pretty-prints a query: keywords start new lines, nested
 // parentheses are indented with tabs.
+// joinModifiers are the words before JOIN: "LEFT JOIN" stays on one line.
+var joinModifiers = map[string]bool{
+	"LEFT": true, "RIGHT": true, "INNER": true, "FULL": true,
+	"CROSS": true, "NATURAL": true, "OUTER": true,
+}
+
 func FormatSQL(query string) string {
 	var sb strings.Builder
 
 	nestingLevel := 0
+	prev := ""
 	for _, word := range splitWords(query) {
-		if _, ok := keywords[strings.ToUpper(word)]; ok {
+		upper := strings.ToUpper(word)
+		afterModifier := joinModifiers[prev] && (upper == "JOIN" || upper == "OUTER")
+		prev = upper
+
+		if _, ok := keywords[upper]; ok && !afterModifier {
 			sb.WriteString("\n")
 			sb.WriteString(strings.Repeat("\t", max(nestingLevel, 0)))
 		}

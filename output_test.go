@@ -27,6 +27,12 @@ func TestFormatSQL(t *testing.T) {
 			want:  "\nSELECT * \nFROM t \nWHERE id IN ( \n\tSELECT id \n\tFROM u \n) ",
 		},
 		{
+			name:  "join modifiers stay with JOIN",
+			query: "SELECT * FROM a LEFT JOIN b ON b.id = a.id LEFT OUTER JOIN c ON c.id = a.id INNER JOIN d ON true",
+			want: "\nSELECT * \nFROM a \nLEFT JOIN b \nON b.id = a.id \nLEFT OUTER JOIN c \nON c.id = a.id " +
+				"\nINNER JOIN d \nON true ",
+		},
+		{
 			name:  "keywords and spaces inside quotes are kept",
 			query: `SELECT "from" FROM t WHERE name = 'select  from where'`,
 			want:  "\nSELECT \"from\" \nFROM t \nWHERE name = 'select  from where' ",
