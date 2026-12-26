@@ -320,7 +320,7 @@ func GetCallData(
 }
 
 func getCallData(expr *ast.CallExpr, fset *token.FileSet, squirrelImport string) (CallData, bool) {
-	fun, ok := expr.Fun.(*ast.SelectorExpr)
+	fun, ok := callSelector(expr)
 	if !ok || len(expr.Args) == 0 {
 		return CallData{}, false
 	}
@@ -382,6 +382,23 @@ func argsExpr(args []string, from int, hasEllipsis bool) string {
 	}
 
 	return "[]interface{}{" + strings.Join(args[from:], ", ") + "}"
+}
+
+// callSelector returns the selector of a call like x.F(...), including
+// generic functions with explicit type arguments: pkg.F[T](...).
+func callSelector(call *ast.CallExpr) (*ast.SelectorExpr, bool) {
+	fun := call.Fun
+
+	switch e := fun.(type) {
+	case *ast.IndexExpr:
+		fun = e.X
+	case *ast.IndexListExpr:
+		fun = e.X
+	}
+
+	sel, ok := fun.(*ast.SelectorExpr)
+
+	return sel, ok
 }
 
 func exprSource(expr ast.Expr, fset *token.FileSet) string {

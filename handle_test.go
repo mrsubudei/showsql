@@ -49,6 +49,8 @@ func TestHandle(t *testing.T) {
 
 		// detection by arguments
 		{name: "auto_detect_by_args", file: "auto/auto.go", method: "Load"},
+		{name: "generic_function_call", file: "auto/generic.go", method: "Generic"},
+		{name: "generic_function_two_type_args", file: "auto/generic.go", method: "GenericMap"},
 		{name: "sqlizer_before_dest", file: "auto/auto.go", method: "First"},
 		{name: "mixed_argument_order", file: "order/order.go", method: "Mixed"},
 		{name: "query_row_on_interface", file: "row/row.go", method: "Get"},

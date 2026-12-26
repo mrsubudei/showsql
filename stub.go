@@ -759,7 +759,7 @@ func collectCalls(pkg *packages.Package, fileName string) map[string]CallInfo {
 				return true
 			}
 
-			sel, ok := call.Fun.(*ast.SelectorExpr)
+			sel, ok := callSelector(call)
 			if !ok {
 				return true
 			}

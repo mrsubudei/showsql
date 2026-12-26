@@ -1,0 +1,8 @@
+
+sql:  
+SELECT id 
+FROM users 
+WHERE id = ? 
+
+args:  [7]
+
