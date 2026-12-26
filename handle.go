@@ -74,6 +74,11 @@ func Handle(
 		Imports:        allImports,
 	}
 
+	if n := len(signatureData.Returns); n > 0 && signatureData.Returns[n-1] == "error" {
+		generateData.ReturnsError = true
+		generateData.Blanks = make([]struct{}, n-1)
+	}
+
 	// database calls are detected by the types of their arguments, so the
 	// package must load
 	stubPlan, err := BuildStubs(srcDir, signatureData.StructName, signatureData.MethodName)

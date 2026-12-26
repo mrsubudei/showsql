@@ -37,11 +37,17 @@ func main(){
 		{{- end }}
 	{{- end }}
 
+	{{ if .ReturnsError }}{{ range .Blanks }}_, {{ end }}err := {{ end -}}
 	impl.{{.CallMethodName}}(
 	{{- range $i, $argType := .Arguments }}
     	arg{{$i}},
 	{{- end }}
-	)	
+	)
+	{{- if .ReturnsError }}
+	if err != nil && showsqlPrinted == 0 {
+		fmt.Fprintln(os.Stderr, "showsql: no query was printed, the method returned an error:", err)
+	}
+	{{- end }}
 }
 `
 
@@ -52,6 +58,10 @@ type GenerateData struct {
 	ArgExprs       []string
 	HasReceiver    bool
 	Imports        []string
+	// ReturnsError means the last result of the method is an error; Blanks
+	// is the number of the other results
+	ReturnsError bool
+	Blanks       []struct{}
 }
 
 func GenerateMainFile(data GenerateData, destDir string) error {
@@ -91,7 +101,12 @@ import (
 	"fmt"
 )
 
+// showsqlPrinted is the number of printed queries
+var showsqlPrinted int
+
 func ShowsqlPrint(sql string, args interface{}, err error) {
+	showsqlPrinted++
+
 	if args == nil {
 		args = []interface{}{} // print "[]" for a query without arguments
 	}

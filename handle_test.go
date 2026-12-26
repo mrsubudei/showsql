@@ -32,8 +32,14 @@ func TestHandle(t *testing.T) {
 		// wantErr is a substring of the expected error; the output is not
 		// compared when it is set
 		wantErr string
+		// wantStderr is a substring of the expected stderr (empty by default)
+		wantStderr string
 	}{
 		// call detection
+		{
+			name: "method_error_before_query", file: "builder/builder.go", method: "Validate",
+			wantStderr: "showsql: no query was printed, the method returned an error: invalid name str1",
+		},
 		{name: "builder_methods_are_not_db_calls", file: "builder/builder.go", method: "Load"},
 		{name: "separate_args", file: "builder/builder.go", method: "Args"},
 
@@ -150,7 +156,10 @@ func TestHandle(t *testing.T) {
 				t.Fatalf("Handle: %v\nstderr:\n%s", err, stderr.String())
 			}
 
-			if stderr.Len() > 0 {
+			switch {
+			case tt.wantStderr != "" && !strings.Contains(stderr.String(), tt.wantStderr):
+				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), tt.wantStderr)
+			case tt.wantStderr == "" && stderr.Len() > 0:
 				t.Errorf("unexpected stderr:\n%s", stderr.String())
 			}
 

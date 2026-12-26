@@ -4,6 +4,7 @@ package builder
 
 import (
 	"context"
+	"fmt"
 
 	sq "github.com/Masterminds/squirrel"
 )
@@ -46,4 +47,15 @@ func (r *Repo) Load(ctx context.Context, id int) error {
 func (r *Repo) Args(ctx context.Context, id int, name string) error {
 	_, err := r.db.Exec(ctx, "DELETE FROM a WHERE id = ? AND name = ?", id, name)
 	return err
+}
+
+// Validate returns an error before the query for the generated arguments.
+func (r *Repo) Validate(ctx context.Context, name string) (int, error) {
+	if name == "str1" {
+		return 0, fmt.Errorf("invalid name %s", name)
+	}
+
+	_, err := r.db.Exec(ctx, "DELETE FROM users WHERE name = ?", name)
+
+	return 0, err
 }
