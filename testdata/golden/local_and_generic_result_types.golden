@@ -1,0 +1,16 @@
+
+sql:  
+SELECT n 
+FROM t 
+WHERE id = ? 
+
+args:  [7]
+
+
+sql:  
+SELECT * 
+FROM g 
+WHERE id = ? 
+
+args:  [7]
+

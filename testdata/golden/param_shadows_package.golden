@@ -1,0 +1,7 @@
+
+sql:  
+INSERT INTO groups (id,name) 
+VALUES (?,?) 
+
+args:  [7 str1]
+

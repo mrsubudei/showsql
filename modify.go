@@ -3,6 +3,8 @@ package showsql
 import (
 	"bufio"
 	"fmt"
+	"go/ast"
+	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
@@ -77,6 +79,11 @@ func copyFile(
 
 	lineNumber := 0
 	isPackage := true
+
+	// zero values of the results are declared with package-level aliases: in
+	// the function body a parameter may shadow the package of the result type
+	// (func Create(group *group.Group) (*group.Group, error))
+	var aliases strings.Builder
 	for scanner.Scan() {
 		line := scanner.Text()
 		lineNumber++
@@ -114,12 +121,29 @@ func copyFile(
 			continue
 		}
 
-		if err := addPrintLines(writer, callData, signatureData.Returns); err != nil {
+		returns := make([]string, len(signatureData.Returns))
+		for i, typ := range signatureData.Returns {
+			returns[i] = typ
+			if mentionsAny(typ, signatureData.LocalTypes) {
+				continue // not visible at the package level
+			}
+
+			returns[i] = fmt.Sprintf("showsqlRet%d_%d", lineNumber, i)
+			fmt.Fprintf(&aliases, "type %s = %s\n", returns[i], typ)
+		}
+
+		if err := addPrintLines(writer, callData, returns); err != nil {
 			return errors.Wrap(err, "addPrintLines")
 		}
 
 		_, err := writer.WriteString(line + "\n")
 		if err != nil {
+			return errors.Wrap(err, "writer.WriteString")
+		}
+	}
+
+	if aliases.Len() > 0 {
+		if _, err := writer.WriteString("\n" + aliases.String()); err != nil {
 			return errors.Wrap(err, "writer.WriteString")
 		}
 	}
@@ -131,6 +155,26 @@ func copyFile(
 	err = scanner.Err()
 
 	return errors.Wrap(err, "scanner.Err")
+}
+
+// mentionsAny reports whether the type expression typ uses one of names.
+// An expression that cannot be parsed is treated as using them.
+func mentionsAny(typ string, names map[string]bool) bool {
+	expr, err := parser.ParseExpr(typ)
+	if err != nil {
+		return true
+	}
+
+	found := false
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if ident, ok := n.(*ast.Ident); ok && names[ident.Name] {
+			found = true
+		}
+
+		return !found
+	})
+
+	return found
 }
 
 // addPrintLines prints the query before a db call. Then, if the db call is

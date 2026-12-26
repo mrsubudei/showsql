@@ -1,0 +1,7 @@
+
+sql:  UPDATE groups 
+SET token = ? 
+WHERE id = ? 
+
+args:  [x 7]
+

@@ -17,6 +17,9 @@ type SignatureData struct {
 	IsGeneric  bool   // the receiver type has type parameters
 	Arguments  []string
 	Returns    []string
+	// LocalTypes are the type names not visible at the package level: type
+	// parameters and types declared inside the enclosing declaration
+	LocalTypes map[string]bool
 }
 
 // ExtractSignature returns signatures of all functions in the file (declared
@@ -35,10 +38,15 @@ func ExtractSignature(file *ast.File) map[token.Pos]SignatureData {
 				MethodName: fn.Name.Name,
 				IsDecl:     true,
 				IsGeneric:  isGeneric,
+				LocalTypes: localTypes(fn),
 			}
 			result[fn.Pos()] = withFuncType(decl, fn.Type)
 		case *ast.FuncLit:
-			closure := SignatureData{StructName: decl.StructName, MethodName: decl.MethodName}
+			closure := SignatureData{
+				StructName: decl.StructName,
+				MethodName: decl.MethodName,
+				LocalTypes: decl.LocalTypes,
+			}
 			result[fn.Pos()] = withFuncType(closure, fn.Type)
 		}
 
@@ -66,6 +74,60 @@ func withFuncType(data SignatureData, fnType *ast.FuncType) SignatureData {
 	}
 
 	return data
+}
+
+// localTypes returns the type parameters of fn (including the receiver ones)
+// and the types declared in its body.
+func localTypes(fn *ast.FuncDecl) map[string]bool {
+	result := map[string]bool{}
+
+	addFields := func(list *ast.FieldList) {
+		if list == nil {
+			return
+		}
+
+		for _, field := range list.List {
+			for _, name := range field.Names {
+				result[name.Name] = true
+			}
+		}
+	}
+
+	addFields(fn.Type.TypeParams)
+
+	// func (r *Repo[K, V]) Get(...)
+	if fn.Recv != nil && len(fn.Recv.List) > 0 {
+		expr := fn.Recv.List[0].Type
+		if star, ok := expr.(*ast.StarExpr); ok {
+			expr = star.X
+		}
+
+		var indices []ast.Expr
+		switch e := expr.(type) {
+		case *ast.IndexExpr:
+			indices = []ast.Expr{e.Index}
+		case *ast.IndexListExpr:
+			indices = e.Indices
+		}
+
+		for _, index := range indices {
+			if ident, ok := index.(*ast.Ident); ok {
+				result[ident.Name] = true
+			}
+		}
+	}
+
+	if fn.Body != nil {
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if spec, ok := n.(*ast.TypeSpec); ok {
+				result[spec.Name.Name] = true
+			}
+
+			return true
+		})
+	}
+
+	return result
 }
 
 // receiverTypeName returns the receiver type name without pointer and type

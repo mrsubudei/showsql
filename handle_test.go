@@ -39,6 +39,9 @@ func TestHandle(t *testing.T) {
 		{name: "grouped_named_results", file: "signature/signature.go", method: "Count"},
 		{name: "unnamed_params", file: "signature/signature.go", method: "Unnamed"},
 		{name: "closures_on_same_level", file: "signature/signature.go", method: "Grouped"},
+		{name: "param_shadows_package", file: "shadow/shadow.go", method: "Create"},
+		{name: "result_shadows_package", file: "shadow/shadow.go", method: "Write"},
+		{name: "local_and_generic_result_types", file: "shadow/shadow.go", method: "Local"},
 		{name: "underscore_in_name", file: "signature/signature.go", method: "Sync_all"},
 		{name: "pointers_to_named_types", file: "signature/signature.go", method: "List"},
 
